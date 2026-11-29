@@ -169,6 +169,7 @@ func _process(_delta: float) -> void:
 	if _refresh <= 0.0:
 		_refresh = 0.25
 		_update_stats()
+	_layout_bottom_overlays()
 	if _toast_time > 0.0:
 		_toast_time -= real
 		_toast_panel.modulate.a = clampf(_toast_time * 2.0, 0.0, 1.0)
@@ -930,6 +931,7 @@ func _toggle_tool(tool: String) -> void:
 func _on_mode_changed(hint: String) -> void:
 	_hint.text = hint
 	_hint_panel.visible = hint != ""
+	_update_confirm_row()
 	_tool_buttons["path"].button_pressed = controller.mode == BuildController.Mode.PATH
 	_tool_buttons["bulldoze"].button_pressed = controller.mode == BuildController.Mode.BULLDOZE
 	_tool_buttons["land"].button_pressed = controller.mode == BuildController.Mode.LAND
@@ -955,11 +957,43 @@ func _on_undo_changed(available: bool) -> void:
 
 
 func _update_confirm_row() -> void:
-	_confirm_btn.visible = _ghost_shown
-	_cancel_btn.visible = _ghost_shown
+	# En mode construction, la barre Construire / Annuler est TOUJOURS affichée ;
+	# "Construire" reste grisé tant qu'aucun aperçu n'est posé.
+	var building_mode := controller.mode in [BuildController.Mode.PLACE, BuildController.Mode.MOVE, BuildController.Mode.LAND]
+	_confirm_btn.visible = building_mode
+	_cancel_btn.visible = building_mode
 	_undo_btn.visible = _undo_available
-	_confirm_row.visible = _ghost_shown or _undo_available
+	_confirm_row.visible = building_mode or _undo_available
+	if building_mode and not _ghost_shown:
+		_confirm_btn.disabled = true
+		match controller.mode:
+			BuildController.Mode.PLACE:
+				_set_btn_text(_confirm_btn, "Construire · %s" % UiTheme.money(controller.pending_cost()))
+			BuildController.Mode.LAND:
+				_set_btn_text(_confirm_btn, "Choisissez une parcelle")
 	_confirm_row.reset_size()
+	_layout_bottom_overlays()
+
+
+## Garde la barre Construire et l'aide toujours à l'écran, juste au-dessus de la
+## barre du bas, quelle que soit la taille de l'écran.
+func _layout_bottom_overlays() -> void:
+	if _root == null or _bottom == null:
+		return
+	var screen := _root.size
+	var bar_top := _bottom.position.y if _bottom.visible else screen.y
+	if bar_top <= 0.0 or bar_top > screen.y:
+		bar_top = screen.y - _bottom.get_combined_minimum_size().y
+	var y := bar_top - 10.0
+	if _confirm_row.visible:
+		var sz := _confirm_row.get_combined_minimum_size()
+		_confirm_row.size = sz
+		_confirm_row.position = Vector2(clampf((screen.x - sz.x) * 0.5, 0.0, maxf(0.0, screen.x - sz.x)), y - sz.y)
+		y -= sz.y + 8.0
+	if _hint_panel.visible:
+		var hs := _hint_panel.get_combined_minimum_size()
+		_hint_panel.size = hs
+		_hint_panel.position = Vector2((screen.x - hs.x) * 0.5, y - hs.y)
 
 
 ## Fiche descriptive d'un bâtiment (survol ou placement)
