@@ -583,6 +583,24 @@ func _build_staff_panel() -> void:
 		_small_icon_btn(row, UiTheme.I_ADD, func() -> void:
 			world.hire(r)
 			GameState.notify.emit("%s embauché" % info.name))
+	box.add_child(UiTheme.label("Gestion automatique", 17, UiTheme.TEXT, true))
+	var hire_toggle := CheckButton.new()
+	hire_toggle.text = "Embaucher le personnel nécessaire"
+	hire_toggle.button_pressed = GameState.auto_hire
+	hire_toggle.focus_mode = Control.FOCUS_NONE
+	hire_toggle.add_theme_font_size_override("font_size", 15)
+	hire_toggle.toggled.connect(func(on: bool) -> void: GameState.auto_hire = on)
+	box.add_child(hire_toggle)
+	var repair_toggle := CheckButton.new()
+	repair_toggle.text = "Réparer les pannes automatiquement"
+	repair_toggle.button_pressed = GameState.auto_repair
+	repair_toggle.focus_mode = Control.FOCUS_NONE
+	repair_toggle.add_theme_font_size_override("font_size", 15)
+	repair_toggle.toggled.connect(func(on: bool) -> void: GameState.auto_repair = on)
+	box.add_child(repair_toggle)
+	_staff_panel.visibility_changed.connect(func() -> void:
+		hire_toggle.set_pressed_no_signal(GameState.auto_hire)
+		repair_toggle.set_pressed_no_signal(GameState.auto_repair))
 	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "Fermer", 20)
 	close.pressed.connect(func() -> void: _open_panel(null))
 	box.add_child(close)

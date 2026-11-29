@@ -10,7 +10,7 @@ enum State { IDLE, WALKING, WORKING }
 const SPEED := 50.0
 const CLEAN_TIME := 1.0
 const REPAIR_TIME := 5.0
-const INSPECT_BELOW := 70.0 ## le mécanicien entretient sous cet état
+const INSPECT_BELOW := 80.0 ## le mécanicien entretient sous cet état
 
 var role: Role
 var world: IsoWorld

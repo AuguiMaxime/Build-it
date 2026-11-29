@@ -23,17 +23,19 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 | Tracer un chemin / détruire | glisser | clic-glisser |
 | Infos d'un bâtiment | toucher le bâtiment | clic |
 
-## Contenu (v0.4)
+## Contenu (v0.5)
 
 **Principe** : les **attractions sont gratuites**, elles attirent du public et le rendent heureux. Ce sont les **stands et boutiques** qui rapportent l'argent, avec le prix d'entrée. Le but : un parc toujours plus grand, avec toujours plus de choses à gérer. On ne peut pas perdre, l'argent ne descend jamais sous 0.
 
 **Construction**
-- **33 bâtiments** en 7 catégories :
-  - Familial (6) et Sensations (4) : les attractions ;
-  - Restauration (4) et Boissons (3) ;
-  - Boutiques (4) : ballons, souvenirs, photo, jouets ;
-  - Services (4) : toilettes, bancs, poubelles, infirmerie ;
-  - Décor (7).
+- **58 bâtiments** en 7 catégories, avec des paliers de plus en plus chers et efficaces, débloqués par la popularité :
+  - Familial (10) : du manège à la roue géante ;
+  - Sensations (8) : du bateau pirate à l'hyper coaster ;
+  - Restauration (8) et Boissons (5) : du stand hot-dog au restaurant gastronomique ;
+  - Boutiques (7) : des ballons à la galerie marchande ;
+  - Services (7) : toilettes, bloc sanitaire, bancs, kiosque, infirmerie, poubelles ;
+  - Décor (11) : de la haie à la fontaine monumentale.
+- **Bâtiments dessinés en code** (module `BuildingArt`) et animés : le manège tourne, les wagons parcourent les rails, la nacelle de la chute libre monte et descend, les fontaines coulent…
 - **Pose en deux temps** : on place le bâtiment, on l'ajuste en le glissant ou en touchant ailleurs, puis on valide avec **Construire**. Juste après, **Annuler la construction** rembourse tout pendant 12 s.
 - **Déplacer** un bâtiment existant (gratuit) et l'**améliorer** jusqu'au niveau 3 : plus de places, plus d'attrait.
 - **Achat de terrain** : on commence sur 2×2 parcelles et on en achète d'autres (8×8 cases chacune) pour agrandir le parc. Le prix augmente à chaque achat.
@@ -50,10 +52,12 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
   - Finances : par catégorie, aujourd'hui et hier ;
   - Avis : note, répartition des notes, commentaires et plaintes.
 - **Usure, pannes, personnel** (agents d'entretien, mécaniciens), **déchets et poubelles**.
+- **Un parc qui tourne tout seul** : deux options activées par défaut, l'embauche automatique du personnel nécessaire et la réparation automatique des pannes. Une fois bien équipé, le parc reste stable. Le test `stability_test` le vérifie : 20 jours sans intervention, bénéfice et popularité constants.
 - **22 objectifs** avec récompenses, jusqu'au « Parc légendaire », puis jeu libre. **Gains hors-ligne**, sauvegarde automatique.
 
 **Caméra** : glisser pour déplacer, pincer ou molette pour zoomer. Sur PC : clic droit ou clic molette pour glisser dans tous les modes, ZQSD/WASD et flèches.
 
+![Les bâtiments](docs/screenshot_batiments.png)
 ![Tableau de bord](docs/screenshot_parc.png)
 ![Avis des visiteurs](docs/screenshot_avis.png)
 ![Achat de terrain](docs/screenshot_terrain.png)
@@ -74,6 +78,7 @@ scripts/
   world/park_ratings.gd          Les 10 jauges du parc + conseils
   world/review_writer.gd         Génère les avis des visiteurs
   world/floating_text.gd         Textes "+5 $" qui s'envolent
+  world/building_art.gd          Dessin procédural et animé de chaque bâtiment
   ui/ui_theme.gd                 Thème visuel (couleurs, police, icônes)
   camera/touch_camera.gd         Pan / pinch-zoom, détection tap vs glisser
   build/build_controller.gd      Modes : placer, chemin, bulldozer
@@ -83,6 +88,8 @@ assets/tiles/ground_atlas.png    Tuiles iso placeholder 64×32
 assets/fonts/                    Fredoka (OFL) + Material Icons (Apache 2.0)
 tools/gen_placeholder_tiles.py   Régénère l'atlas placeholder (Python + Pillow)
 tests/smoke_test.tscn            Simule 5 jours de parc et vérifie tous les systèmes
+tests/stability_test.tscn        20 jours sans intervention : le parc doit rester stable
+tests/gallery.tscn               Pose tous les bâtiments et prend des captures
 ```
 
 Quelques choix techniques :

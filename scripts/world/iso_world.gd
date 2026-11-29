@@ -41,6 +41,8 @@ var _litter_claims: Dictionary = {} ## Vector2i -> Staff
 var _litter_layer: Node2D
 var _grid_layer: Node2D
 var _ratings_timer := 0.0
+var _auto_timer := 3.0
+var _broken_since: Dictionary = {} ## Building -> temps de jeu écoulé depuis la panne
 var _land_layer: Node2D
 ## Parcelles possédées : Vector2i (coordonnées de parcelle) -> true
 var owned_chunks: Dictionary = {}
@@ -124,6 +126,10 @@ func _process(delta: float) -> void:
 	if _ratings_timer <= 0.0:
 		_ratings_timer = 1.0
 		update_ratings()
+	_auto_timer -= delta
+	if _auto_timer <= 0.0:
+		_auto_timer = 3.0
+		_auto_manage(3.0)
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = _spawn_interval()
@@ -483,6 +489,38 @@ func update_ratings() -> void:
 	GameState.ratings = r.values
 	GameState.advice = r.advice
 	GameState.ride_appeal = r.appeal
+
+
+## Gestion automatique : personnel suffisant et pannes réparées sans intervention.
+func _auto_manage(dt: float) -> void:
+	if GameState.auto_hire:
+		var rides := 0
+		var trash_shops := 0
+		for b in buildings:
+			if b.can_break():
+				rides += 1
+			if b.data.leaves_trash:
+				trash_shops += 1
+		var want_mech := ceili(rides / 5.0)
+		var want_clean := ceili(path_cells().size() / 45.0) if trash_shops > 0 else 0
+		if staff_count(Staff.Role.MECHANIC) < want_mech and GameState.money > 400:
+			hire(Staff.Role.MECHANIC)
+			GameState.notify.emit("Mécanicien embauché automatiquement")
+		elif staff_count(Staff.Role.CLEANER) < want_clean and GameState.money > 300:
+			hire(Staff.Role.CLEANER)
+			GameState.notify.emit("Agent d'entretien embauché automatiquement")
+	for b in _broken_since.keys():
+		if not is_instance_valid(b) or not b.broken:
+			_broken_since.erase(b)
+	for b in buildings:
+		if b.broken:
+			_broken_since[b] = _broken_since.get(b, 0.0) + dt
+			# Personne ne s'en occupe depuis un moment : on paie un dépanneur
+			if GameState.auto_repair and _broken_since[b] > 9.0 and not b.mechanic_assigned \
+					and GameState.can_afford(b.repair_cost()):
+				GameState.spend(b.repair_cost(), "reparations")
+				b.repair()
+				_broken_since.erase(b)
 
 
 ## Petit texte qui s'envole (gains, etc.)

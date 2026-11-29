@@ -61,6 +61,10 @@ var advice: Array = []
 var ride_appeal: float = 0.0
 var cleanliness: float = 100.0 ## 0..100
 
+## Gestion automatique (pour un parc qui tourne tout seul)
+var auto_hire := true ## embauche le personnel nécessaire
+var auto_repair := true ## répare les pannes si aucun mécanicien n'est dispo
+
 var income_today: Dictionary = {}
 var expense_today: Dictionary = {}
 var income_yesterday: Dictionary = {}
@@ -81,7 +85,7 @@ var _day_timer: float = 0.0
 const SAVED_FIELDS := [
 	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
 	"income_today", "expense_today", "income_yesterday", "expense_yesterday",
-	"complaints", "_day_timer", "reviews", "review_count", "review_sum", "review_recent",
+	"complaints", "_day_timer", "auto_hire", "auto_repair", "reviews", "review_count", "review_sum", "review_recent",
 ]
 
 
@@ -97,6 +101,8 @@ func reset() -> void:
 	advice = []
 	ride_appeal = 0.0
 	cleanliness = 100.0
+	auto_hire = true
+	auto_repair = true
 	income_today = {}
 	expense_today = {}
 	income_yesterday = {}
@@ -134,6 +140,8 @@ func from_dict(d: Dictionary) -> void:
 					for k in d[f]:
 						dict[k] = int(d[f][k])
 					set(f, dict)
+			TYPE_BOOL:
+				set(f, bool(d[f]))
 			TYPE_ARRAY:
 				if typeof(d[f]) == TYPE_ARRAY:
 					set(f, d[f])

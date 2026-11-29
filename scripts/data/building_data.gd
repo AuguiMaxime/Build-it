@@ -33,6 +33,9 @@ const CATEGORY_INFO := {
 ## Sprite final optionnel : s'il est défini, il remplace le bloc placeholder.
 ## Le bas-centre de l'image doit correspondre à la pointe basse de l'emprise.
 @export var texture: Texture2D
+## Style de dessin procédural (voir BuildingArt) et couleur secondaire
+@export var art: StringName = &"block"
+@export var accent: Color = Color.WHITE
 
 @export_group("Économie")
 @export var cost: int = 500

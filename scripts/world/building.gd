@@ -5,7 +5,7 @@ extends Node2D
 
 signal broke_down(b: Building)
 
-const BREAKDOWN_THRESHOLD := 60.0 ## sous cet état (%), risque de panne
+const BREAKDOWN_THRESHOLD := 45.0 ## sous cet état (%), risque de panne
 const MAX_LEVEL := 3
 
 var data: BuildingData
@@ -166,8 +166,8 @@ func leave_queue(v: Visitor) -> void:
 func _process(delta: float) -> void:
 	if is_ghost:
 		return
-	if broken:
-		queue_redraw() # fumée animée
+	if broken or (data.art in BuildingArt.ALWAYS_ANIMATED):
+		queue_redraw() # fumée, eau...
 	if running:
 		_cycle_left -= delta
 		_spin += delta * 3.0
@@ -260,87 +260,60 @@ func demolish() -> void:
 func _draw() -> void:
 	var tint := Color.WHITE
 	if is_ghost:
-		tint = Color(0.6, 1.0, 0.6, 0.6) if ghost_valid else Color(1.0, 0.4, 0.4, 0.6)
+		tint = Color(0.75, 1.0, 0.75, 0.7) if ghost_valid else Color(1.0, 0.45, 0.45, 0.7)
 	elif broken:
-		tint = Color(0.6, 0.55, 0.55)
+		tint = Color(0.65, 0.6, 0.6)
 
 	var top := _poly[0]
 	var right := _poly[1]
 	var bottom := _poly[2]
 	var left := _poly[3]
-	var up := Vector2(0, -data.height)
-	var center := (top + bottom) * 0.5 + up
 
+	# Emprise au sol : verte/rouge pour l'aperçu, dorée si sélectionné
+	if is_ghost:
+		draw_colored_polygon(_poly, Color(0.3, 1.0, 0.4, 0.25) if ghost_valid else Color(1.0, 0.2, 0.2, 0.3))
+	if selected or is_ghost:
+		var sel := Color("ffeaa7") if selected else (Color("55efc4") if ghost_valid else Color("ff7675"))
+		draw_polyline(PackedVector2Array([top, right, bottom, left, top]), sel, 2.0, true)
+
+	var art_top := data.height
 	if data.texture and not is_ghost:
 		var tex_size := data.texture.get_size()
 		draw_texture(data.texture, Vector2(-tex_size.x * 0.5, -tex_size.y), tint)
 	else:
-		var c := data.color
-		# Socle (emprise au sol)
-		draw_colored_polygon(_poly, Color(0, 0, 0, 0.25) * tint)
-		# Face gauche, face droite, dessus
-		draw_colored_polygon(PackedVector2Array([left, bottom, bottom + up, left + up]), c.darkened(0.25) * tint)
-		draw_colored_polygon(PackedVector2Array([bottom, right, right + up, bottom + up]), c.darkened(0.45) * tint)
-		draw_colored_polygon(PackedVector2Array([top + up, right + up, bottom + up, left + up]), c.lightened(0.1) * tint)
-		draw_polyline(PackedVector2Array([top + up, right + up, bottom + up, left + up, top + up]), c.darkened(0.6) * tint, 1.0)
+		var t := Time.get_ticks_msec() / 1000.0
+		art_top = BuildingArt.draw(self, data, top, tint, t, running and not broken, level if not is_ghost else 1)
 
-	if selected:
-		var sel := Color("ffeaa7")
-		draw_polyline(PackedVector2Array([top, right, bottom, left, top]), sel, 2.0)
-		draw_polyline(PackedVector2Array([top + up, right + up, bottom + up, left + up, top + up]), sel, 2.0)
-		draw_line(left, left + up, sel, 2.0)
-		draw_line(bottom, bottom + up, sel, 2.0)
-		draw_line(right, right + up, sel, 2.0)
-		if data.bin_radius > 0:
-			# Zone couverte par la poubelle
-			var r := data.bin_radius
-			var zone := world.footprint_polygon(origin - Vector2i(r, r), Vector2i(2 * r + 1, 2 * r + 1))
-			var pts := PackedVector2Array()
-			for p in zone:
-				pts.append(p - position)
-			pts.append(pts[0])
-			draw_polyline(pts, Color(1, 1, 1, 0.5), 1.5)
-
-	# Icône du bâtiment sur le toit
-	if data.icon != "" and data.texture == null:
-		var isz := int(clampf(10.0 + data.size.x * data.size.y * 2.0, 14.0, 30.0))
-		var ic := UiTheme.icon_font()
-		var icw := ic.get_string_size(data.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, isz).x
-		var at := center + Vector2(-icw * 0.5, isz * 0.4)
-		draw_string_outline(ic, at, data.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, isz, 4, Color(0, 0, 0, 0.35 * tint.a))
-		draw_string(ic, at, data.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, isz, Color(1, 1, 1, 0.95 * tint.a))
+	if selected and data.bin_radius > 0:
+		# Zone couverte par la poubelle
+		var r := data.bin_radius
+		var zone := world.footprint_polygon(origin - Vector2i(r, r), Vector2i(2 * r + 1, 2 * r + 1))
+		var pts := PackedVector2Array()
+		for q in zone:
+			pts.append(q - position)
+		pts.append(pts[0])
+		draw_polyline(pts, Color(1, 1, 1, 0.5), 1.5)
 
 	if is_ghost:
 		return
 
-	# Niveau d'amélioration : petites étoiles au-dessus
-	if level > 1:
-		var stars := ""
-		for i in level - 1:
-			stars += UiTheme.I_STAR
-		_draw_centered(UiTheme.icon_font(), stars, center + Vector2(0, -18), 13, UiTheme.ACCENT)
-
-	# Indicateur d'activité : une barre qui tourne quand l'attraction fonctionne
-	if running:
-		var r := minf(20.0, (right.x - left.x) * 0.2)
-		var dir := Vector2(cos(_spin), sin(_spin) * 0.5) * r
-		draw_line(center - dir, center + dir, Color.WHITE, 3.0)
-
+	var center := (top + bottom) * 0.5 + Vector2(0, -art_top)
 	var font := UiTheme.font_bold()
 	if broken:
-		_draw_centered(font, "EN PANNE", center + Vector2(0, -10), 13, Color("ff7675"))
-		var t := Time.get_ticks_msec() / 400.0
+		_draw_centered(font, "EN PANNE", center + Vector2(0, -4), 13, Color("ff7675"))
+		var tt := Time.get_ticks_msec() / 400.0
 		for i in 3:
-			var p := center + Vector2(sin(t + i) * 6.0 + (i - 1) * 6.0, -22.0 - fmod(t * 6.0 + i * 5.0, 15.0))
-			draw_circle(p, 3.0, Color(0.3, 0.3, 0.3, 0.6))
+			var q := center + Vector2(sin(tt + i) * 6.0 + (i - 1) * 6.0, 8.0 - fmod(tt * 6.0 + i * 5.0, 15.0))
+			draw_circle(q, 3.0, Color(0.3, 0.3, 0.3, 0.6))
 		return
 
 	if selected:
-		_draw_centered(UiTheme.font_bold(), data.display_name, center + Vector2(0, -26), 14, Color.WHITE)
+		_draw_centered(font, data.display_name, center + Vector2(0, -6), 14, Color.WHITE)
+	var base := (top + bottom) * 0.5
 	if data.is_usable() and not queue.is_empty():
-		_draw_centered(UiTheme.font_bold(), "%d" % queue.size(), center + Vector2(14, 14), 11, Color(1, 1, 0.7))
+		_draw_centered(font, "%d" % queue.size(), base + Vector2(0, 10), 11, Color(1, 1, 0.7))
 	if can_break() and condition < BREAKDOWN_THRESHOLD:
-		_draw_centered(UiTheme.icon_font(), UiTheme.I_WARNING, center + Vector2(-16, 14), 13, Color("fab1a0"))
+		_draw_centered(UiTheme.icon_font(), UiTheme.I_WARNING, center + Vector2(0, 6), 14, Color("fab1a0"))
 
 
 func _draw_centered(font: Font, text: String, at: Vector2, size: int, color: Color) -> void:

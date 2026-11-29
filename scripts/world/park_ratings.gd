@@ -153,6 +153,8 @@ static func compute(world: IsoWorld) -> Dictionary:
 		advice.append({"gauge": "reliability", "text": "Attractions usées : embauchez un mécanicien."})
 	if values.shops < OK and GameState.visitors_in_park > 20:
 		advice.append({"gauge": "shops", "text": "Ouvrez des boutiques (ballons, souvenirs) : de l'argent en plus."})
+	if advice.is_empty():
+		advice.append({"gauge": "happy", "text": "Votre parc est stable et tourne tout seul ! Pour grandir : achetez du terrain et construisez des attractions plus grandes."})
 	# Les jauges les plus basses d'abord
 	advice.sort_custom(func(a, b): return values[a.gauge] < values[b.gauge])
 	return {"values": values, "advice": advice, "appeal": appeal}
