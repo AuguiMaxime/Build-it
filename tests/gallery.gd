@@ -108,28 +108,44 @@ func _full_gallery(world: IsoWorld, cam: TouchCamera) -> void:
 ## Gros plan : chaque bâtiment demandé, seul, dans ses 4 orientations, avec un chemin.
 func _close_ups(world: IsoWorld, cam: TouchCamera) -> void:
 	world.set_process(false)
-	var y := 4
+	# Deux bandes de terrain utilisées à tour de rôle : on démolit la rangée
+	# précédente, ce qui permet de demander autant de bâtiments qu'on veut
+	# sans sortir de la carte.
+	var band := 0
+	var placed: Array = []
+	var paths: Array[Vector2i] = []
 	for id in _only:
 		var d := Catalog.get_by_id(StringName(id.strip_edges()))
 		if d == null:
 			push_warning("Bâtiment inconnu : %s" % id)
 			continue
+		for b in placed:
+			world.demolish(b, 0.0)
+		for cell in paths:
+			world.bulldoze(cell)
+		placed.clear()
+		paths.clear()
+		var y := 6 + band * 30
+		band = 1 - band
 		var x := 4
 		var h := 0
 		for r in 4:
-			_place(world, d, Vector2i(x, y), r)
+			var b := world.place_building(d, Vector2i(x, y), true, r)
+			if b:
+				b.running = _running and d.is_ride()
+				placed.append(b)
 			x += d.footprint(r).x + 3
 			h = maxi(h, d.footprint(r).y)
 		# Un bout de chemin devant la rangée, pour juger de l'ensemble
 		for px in range(2, x):
-			world.place_path(Vector2i(px, y + h))
+			if world.place_path(Vector2i(px, y + h)):
+				paths.append(Vector2i(px, y + h))
 		var center := world.cell_center(Vector2i(4 + (x - 4) / 2, y + h / 2)) + Vector2(0, -30)
 		cam.position = center
 		# Zoom maximal tant que les 4 versions tiennent dans l'écran
 		var z := minf(_zoom, 1150.0 / ((x - 4) * 32.0 + 96.0))
 		cam.zoom = Vector2(z, z)
 		await _shot("%s" % d.id)
-		y += h + 7
 
 
 func _shot(name: String) -> void:
