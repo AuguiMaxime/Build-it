@@ -9,6 +9,15 @@ var world: IsoWorld
 var is_ghost := false
 var ghost_valid := true
 
+## Prix du ticket réglable par le joueur (par défaut celui du catalogue)
+var ticket_price: int = 0
+var total_riders: int = 0
+var total_revenue: int = 0
+var selected := false:
+	set(v):
+		selected = v
+		queue_redraw()
+
 var queue: Array[Visitor] = []
 var riders: Array[Visitor] = []
 var running := false
@@ -21,6 +30,7 @@ func setup(d: BuildingData, o: Vector2i, w: IsoWorld, ghost := false) -> void:
 	data = d
 	world = w
 	is_ghost = ghost
+	ticket_price = d.ticket_price
 	move_to(o)
 
 
@@ -37,6 +47,22 @@ func move_to(o: Vector2i) -> void:
 
 func cells() -> Array[Vector2i]:
 	return world.footprint_cells(origin, data.size)
+
+
+## Prix "juste" pour le joueur : au-delà, les visiteurs boudent.
+func fair_price() -> int:
+	return data.ticket_price
+
+
+## Rapport qualité/prix perçu (1 = prix normal, <1 = trop cher, >1 = bonne affaire)
+func value_factor() -> float:
+	if ticket_price <= 0:
+		return 1.5
+	return clampf(float(fair_price()) / ticket_price, 0.15, 1.5)
+
+
+func change_price(delta_price: int) -> void:
+	ticket_price = clampi(ticket_price + delta_price, 0, maxi(30, data.ticket_price * 4))
 
 
 func is_queue_full() -> bool:
@@ -76,8 +102,12 @@ func _try_start() -> void:
 		var v: Visitor = queue.pop_front()
 		if not is_instance_valid(v):
 			continue
-		if v.pay(data.ticket_price):
-			GameState.earn(data.ticket_price)
+		if v.pay(ticket_price):
+			GameState.earn(ticket_price)
+			total_riders += 1
+			total_revenue += ticket_price
+			# Payer trop cher rend grincheux
+			v.happiness -= maxf(0.0, ticket_price - fair_price() * 1.5) * 1.5
 			riders.append(v)
 			v.on_boarded(self)
 		else:
@@ -136,6 +166,13 @@ func _draw() -> void:
 	var top_face := PackedVector2Array([top + up, right + up, bottom + up, left + up])
 	draw_colored_polygon(top_face, c.lightened(0.1) * tint)
 	draw_polyline(PackedVector2Array([top + up, right + up, bottom + up, left + up, top + up]), c.darkened(0.6) * tint, 1.0)
+	if selected:
+		var sel := Color("ffeaa7")
+		draw_polyline(PackedVector2Array([top, right, bottom, left, top]), sel, 2.0)
+		draw_polyline(PackedVector2Array([top + up, right + up, bottom + up, left + up, top + up]), sel, 2.0)
+		draw_line(left, left + up, sel, 2.0)
+		draw_line(bottom, bottom + up, sel, 2.0)
+		draw_line(right, right + up, sel, 2.0)
 
 	# Indicateur d'activité : une barre qui tourne quand l'attraction fonctionne
 	var center := (top + bottom) * 0.5 + up

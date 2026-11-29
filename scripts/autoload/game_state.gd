@@ -35,6 +35,47 @@ var expense_yesterday: int = 0
 var _day_timer: float = 0.0
 
 
+## Champs persistés dans la sauvegarde.
+const SAVED_FIELDS := [
+	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
+	"income_today", "expense_today", "income_yesterday", "expense_yesterday", "_day_timer",
+]
+
+
+func reset() -> void:
+	money = START_MONEY
+	popularity = 25.0
+	entry_fee = 8
+	day = 1
+	visitors_in_park = 0
+	visitors_total = 0
+	avg_happiness = 50.0
+	ride_score = 0.0
+	decor_score = 0.0
+	income_today = 0
+	expense_today = 0
+	income_yesterday = 0
+	expense_yesterday = 0
+	_day_timer = 0.0
+	set_speed(1.0)
+
+
+func to_dict() -> Dictionary:
+	var d := {}
+	for f in SAVED_FIELDS:
+		d[f] = get(f)
+	return d
+
+
+func from_dict(d: Dictionary) -> void:
+	for f in SAVED_FIELDS:
+		if d.has(f):
+			# JSON ne connaît que des float : on reconvertit selon le type actuel.
+			set(f, int(d[f]) if typeof(get(f)) == TYPE_INT else float(d[f]))
+	money_changed.emit(money)
+	stats_changed.emit()
+
+
 func _process(delta: float) -> void:
 	_day_timer += delta
 	if _day_timer >= DAY_LENGTH:

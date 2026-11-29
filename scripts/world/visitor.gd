@@ -103,14 +103,14 @@ func _choose_next() -> void:
 	var best_path := PackedVector2Array()
 	var best_cell := cell
 	for b in world.buildings:
-		if b.data.kind == BuildingData.Kind.DECOR or b.data.ticket_price > cash or b.is_queue_full():
+		if b.data.kind == BuildingData.Kind.DECOR or b.ticket_price > cash or b.is_queue_full():
 			continue
 		var score: float
 		if b.data.kind == BuildingData.Kind.SHOP:
 			score = hunger * 0.6 * (b.data.hunger_relief / 50.0)
 		else:
 			score = b.data.appeal / (1.0 + _visited.get(b.data.id, 0) * 1.5)
-		score *= randf_range(0.6, 1.4)
+		score *= b.value_factor() * randf_range(0.6, 1.4)
 		if score <= best_score:
 			continue
 		# Accès le plus proche accessible

@@ -21,6 +21,7 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 | Zoomer | pincer | molette |
 | Placer un bâtiment | toucher pour positionner, toucher à nouveau pour construire | idem au clic |
 | Tracer un chemin / détruire | glisser | clic-glisser |
+| Infos d'un bâtiment | toucher le bâtiment | clic |
 
 ## Boucle de jeu (v0.1)
 
@@ -32,6 +33,8 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 - **Flux de visiteurs** : la fréquence d'arrivée et la capacité du parc augmentent avec la popularité et diminuent avec le prix d'entrée.
 - **Entretien** : chaque bâtiment coûte un montant par jour (1 jour = 60 s de jeu).
 - **Déblocages** : les grosses attractions demandent un niveau minimum de popularité.
+- **Prix des tickets** : réglables bâtiment par bâtiment depuis le panneau d'info. Au-dessus du prix conseillé, les visiteurs choisissent moins l'attraction. Au-delà de 1,5× ce prix, ils repartent plus grincheux, ce qui fait baisser la popularité. En dessous, l'attraction attire plus de monde mais rapporte moins par visiteur.
+- **Sauvegarde** : automatique chaque jour de jeu et quand l'appli passe en arrière-plan, plus manuelle depuis le Menu. Elle est stockée dans `user://save.json` et rechargée au lancement. Le Menu permet aussi de lancer une nouvelle partie.
 
 ## Architecture
 
@@ -46,7 +49,8 @@ scripts/
   world/visitor.gd               IA visiteur : choix, déplacement, besoins, humeur
   camera/touch_camera.gd         Pan / pinch-zoom, détection tap vs glisser
   build/build_controller.gd      Modes : placer, chemin, bulldozer
-  ui/hud.gd                      Interface construite en code
+  save/save_game.gd              Sauvegarde / chargement JSON (écriture atomique)
+  ui/hud.gd                      Interface construite en code (barres, menu, panneau d'info)
 assets/tiles/ground_atlas.png    Tuiles iso placeholder 64×32
 tools/gen_placeholder_tiles.py   Régénère l'atlas placeholder (Python + Pillow)
 tests/smoke_test.tscn            Simule quelques jours de parc et vérifie que tout tourne
@@ -73,12 +77,12 @@ godot --headless --path . res://tests/smoke_test.tscn
 
 ## Prochaines étapes
 
-- [ ] Sauvegarde / chargement (JSON dans `user://`)
+- [x] Sauvegarde / chargement (JSON dans `user://`)
+- [x] Panneau d'info en touchant un bâtiment (prix du ticket réglable, stats)
 - [ ] Rotation des bâtiments + prévisualisation pendant le glisser
 - [ ] Besoins supplémentaires : soif, toilettes, fatigue (bancs)
 - [ ] Personnel : agents d'entretien, mécaniciens (pannes)
 - [ ] Propreté / poubelles
-- [ ] Panneau d'info en touchant un bâtiment (prix du ticket réglable, stats)
 - [ ] Gains hors-ligne (idle) + pub récompensée
 - [ ] Vrais sprites iso
 - [ ] Export Android

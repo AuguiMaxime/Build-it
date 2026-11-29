@@ -3,6 +3,8 @@ extends Node
 ## Gère les modes de construction : placer un bâtiment, tracer des chemins, détruire.
 
 signal mode_changed(hint: String)
+## Toucher un bâtiment hors mode construction (null = touché dans le vide)
+signal building_selected(b: Building)
 
 enum Mode { NONE, PLACE, PATH, BULLDOZE }
 
@@ -47,15 +49,20 @@ func cancel() -> void:
 
 func _set_mode(m: Mode, hint: String) -> void:
 	mode = m
+	if m != Mode.NONE:
+		building_selected.emit(null)
 	camera.paint_mode = m == Mode.PATH or m == Mode.BULLDOZE
 	_last_painted = Vector2i(-999, -999)
 	mode_changed.emit(hint)
 
 
 func _on_tap(world_pos: Vector2) -> void:
+	var cell := world.world_to_cell(world_pos)
+	if mode == Mode.NONE:
+		building_selected.emit(world.building_at(cell))
+		return
 	if mode != Mode.PLACE:
 		return
-	var cell := world.world_to_cell(world_pos)
 	# On centre l'emprise sur la case touchée.
 	var origin := cell - (_selected.size - Vector2i.ONE) / 2
 	if _ghost and _ghost.origin == origin:

@@ -177,10 +177,11 @@ func can_place(data: BuildingData, origin: Vector2i) -> bool:
 	return true
 
 
-func place_building(data: BuildingData, origin: Vector2i) -> Building:
+## free = true : pas de paiement (utilisé au chargement d'une sauvegarde).
+func place_building(data: BuildingData, origin: Vector2i, free := false) -> Building:
 	if not can_place(data, origin):
 		return null
-	if not GameState.spend(data.cost):
+	if not free and not GameState.spend(data.cost):
 		return null
 	var b: Building = BuildingScript.new()
 	b.setup(data, origin, self)
@@ -189,7 +190,7 @@ func place_building(data: BuildingData, origin: Vector2i) -> Building:
 	objects.add_child(b)
 	buildings.append(b)
 	buildings_changed.emit()
-	if data.kind != BuildingData.Kind.DECOR and access_cells(b).is_empty():
+	if not free and data.kind != BuildingData.Kind.DECOR and access_cells(b).is_empty():
 		GameState.notify.emit("%s n'est relié à aucun chemin !" % data.display_name)
 	return b
 
@@ -207,18 +208,42 @@ func place_path(cell: Vector2i) -> bool:
 func bulldoze(cell: Vector2i) -> bool:
 	var b := building_at(cell)
 	if b:
-		for c in b.cells():
-			_occupied.erase(c)
-		buildings.erase(b)
-		GameState.earn(b.data.cost / 2)
-		b.demolish()
-		buildings_changed.emit()
+		demolish(b)
 		return true
 	if is_walkable(cell) and cell != entrance_cell:
 		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
 		_astar.set_point_solid(cell, true)
 		return true
 	return false
+
+
+func demolish(b: Building) -> void:
+	for c in b.cells():
+		_occupied.erase(c)
+	buildings.erase(b)
+	GameState.earn(b.data.cost / 2)
+	b.demolish()
+	buildings_changed.emit()
+
+
+## Toutes les cases de chemin (hors entrée), pour la sauvegarde.
+func path_cells() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in ground.get_used_cells_by_id(0, Vector2i(TILE_PATH, 0)):
+		out.append(c)
+	return out
+
+
+## Remet le terrain à l'état "herbe + entrée" (avant un chargement).
+func clear_paths() -> void:
+	for c in path_cells():
+		ground.set_cell(c, 0, Vector2i(TILE_GRASS, 0))
+		_astar.set_point_solid(c, true)
+
+
+func restore_path(cell: Vector2i) -> void:
+	if in_bounds(cell) and not _occupied.has(cell):
+		_set_walkable(cell, TILE_PATH)
 
 
 # --- Visiteurs & économie --------------------------------------------------------
