@@ -19,23 +19,24 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 |---|---|---|
 | Déplacer la caméra | glisser 1 doigt (2 doigts en mode chemin/bulldozer) | clic-glisser, clic droit-glisser, ZQSD / flèches |
 | Zoomer | pincer | molette |
-| Placer un bâtiment | toucher pour poser, glisser pour ajuster, bouton Construire | le fantôme suit la souris, clic pour poser, bouton Construire |
+| Placer un bâtiment | toucher pour poser, glisser pour ajuster, Pivoter, puis Construire | clic pour poser, glisser, R pour pivoter, puis Construire |
 | Tracer un chemin / détruire | glisser | clic-glisser |
 | Infos d'un bâtiment | toucher le bâtiment | clic |
 
-## Contenu (v0.5)
+## Contenu (v0.6)
 
 **Principe** : les **attractions sont gratuites**, elles attirent du public et le rendent heureux. Ce sont les **stands et boutiques** qui rapportent l'argent, avec le prix d'entrée. Le but : un parc toujours plus grand, avec toujours plus de choses à gérer. On ne peut pas perdre, l'argent ne descend jamais sous 0.
 
 **Construction**
-- **58 bâtiments** en 7 catégories, avec des paliers de plus en plus chers et efficaces, débloqués par la popularité :
-  - Familial (10) : du manège à la roue géante ;
-  - Sensations (8) : du bateau pirate à l'hyper coaster ;
+- **64 bâtiments** en 7 catégories, avec des paliers de plus en plus chers et efficaces, débloqués par la popularité :
+  - Familial (14) : du manège à la roue géante, en passant par les montgolfières, les bateaux tamponneurs, le cinéma 4D et la tour panoramique ;
+  - Sensations (9) : du bateau pirate à l'hyper coaster, avec les toboggans aquatiques ;
   - Restauration (8) et Boissons (5) : du stand hot-dog au restaurant gastronomique ;
   - Boutiques (7) : des ballons à la galerie marchande ;
-  - Services (7) : toilettes, bloc sanitaire, bancs, kiosque, infirmerie, poubelles ;
+  - Services (8) : toilettes, bloc sanitaire, bancs, kiosques, kiosque à musique, infirmerie, poubelles ;
   - Décor (11) : de la haie à la fontaine monumentale.
-- **Bâtiments dessinés en code** (module `BuildingArt`) et animés : le manège tourne, les wagons parcourent les rails, la nacelle de la chute libre monte et descend, les fontaines coulent…
+- **Orientation** : au moment de poser un bâtiment, sa façade (porte, comptoir, gare…) se tourne automatiquement vers le chemin le plus proche. Le bouton **Pivoter** (ou la touche R) le tourne d'un quart de tour, et l'emprise pivote avec lui.
+- **Bâtiments dessinés en code** (module `BuildingArt`), détaillés et animés : dalles au sol, dégradés, briques et tuiles, fenêtres encadrées, guirlandes lumineuses, poutres en treillis. Quand ils fonctionnent, le manège tourne, les wagons parcourent les rails, la nacelle de la chute libre monte et descend, les fontaines coulent…
 - **Pose en deux temps** : on place le bâtiment, on l'ajuste en le glissant ou en touchant ailleurs, puis on valide avec **Construire**. Juste après, **Annuler la construction** rembourse tout pendant 12 s.
 - **Déplacer** un bâtiment existant (gratuit) et l'**améliorer** jusqu'au niveau 3 : plus de places, plus d'attrait.
 - **Achat de terrain** : on commence sur 2×2 parcelles et on en achète d'autres (8×8 cases chacune) pour agrandir le parc. Le prix augmente à chaque achat.
@@ -58,6 +59,7 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 **Caméra** : glisser pour déplacer, pincer ou molette pour zoomer. Sur PC : clic droit ou clic molette pour glisser dans tous les modes, ZQSD/WASD et flèches.
 
 ![Les bâtiments](docs/screenshot_batiments.png)
+![Les 4 orientations](docs/screenshot_orientations.png)
 ![Tableau de bord](docs/screenshot_parc.png)
 ![Avis des visiteurs](docs/screenshot_avis.png)
 ![Achat de terrain](docs/screenshot_terrain.png)

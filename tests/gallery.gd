@@ -34,9 +34,25 @@ func _ready() -> void:
 			placed.append(b)
 		x += d.size.x + 1
 		row_h = maxi(row_h, d.size.y)
+	# Vitrine des 4 orientations pour quelques bâtiments à façade
+	y += row_h + 2
+	var showcase := [&"hotdog", &"burger", &"restaurant", &"cinema4d", &"haunted_house", &"pirate_ship", &"ferris_wheel", &"coaster"]
+	for id in showcase:
+		var d := Catalog.get_by_id(id)
+		x = 2
+		var h := 0
+		for r in 4:
+			var b := world.place_building(d, Vector2i(x, y), true, r)
+			if b:
+				b.running = d.is_ride()
+			x += d.footprint(r).x + 1
+			h = maxi(h, d.footprint(r).y)
+		y += h + 1
+	print("vitrine jusqu'à y=", y)
 	world.set_process(false) # pas de visiteurs
 	var cam: TouchCamera = main.get_node("Camera")
-	var shots := [[Vector2i(10, 4), 1.0, "a"], [Vector2i(30, 4), 1.0, "b"], [Vector2i(50, 6), 1.0, "c"], [Vector2i(14, 12), 1.0, "d"], [Vector2i(40, 12), 1.0, "e"]]
+	var shots := [[Vector2i(10, 4), 1.0, "a"], [Vector2i(30, 4), 1.0, "b"], [Vector2i(50, 6), 1.0, "c"], [Vector2i(14, 12), 1.0, "d"], [Vector2i(40, 12), 1.0, "e"],
+		[Vector2i(8, 24), 1.0, "r1"], [Vector2i(10, 34), 1.0, "r2"], [Vector2i(10, 44), 0.9, "r3"]]
 	for s in shots:
 		cam.position = world.cell_center(s[0])
 		cam.zoom = Vector2(s[1], s[1])

@@ -46,6 +46,7 @@ var _hint: Label
 var _confirm_row: HBoxContainer
 var _confirm_btn: Button
 var _cancel_btn: Button
+var _rotate_btn: Button
 var _undo_btn: Button
 var _undo_available := false
 var _ghost_shown := false
@@ -384,6 +385,11 @@ func _build_bottom() -> void:
 	_confirm_btn.add_theme_stylebox_override("hover", UiTheme.box(UiTheme.GOOD.lightened(0.1), 14, UiTheme.TEXT, 2, 6))
 	_confirm_btn.pressed.connect(controller.confirm)
 	_confirm_row.add_child(_confirm_btn)
+	_rotate_btn = UiTheme.icon_button("\ue41a", "Pivoter", 24)
+	_rotate_btn.custom_minimum_size.y = 52
+	_rotate_btn.tooltip_text = "Pivoter (R)"
+	_rotate_btn.pressed.connect(controller.rotate)
+	_confirm_row.add_child(_rotate_btn)
 	_cancel_btn = UiTheme.icon_button(UiTheme.I_CLOSE, "", 26)
 	_cancel_btn.custom_minimum_size = Vector2(52, 52)
 	_cancel_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.BAD, 14, UiTheme.BAD.darkened(0.3), 2, 6))
@@ -980,6 +986,7 @@ func _update_confirm_row() -> void:
 	var building_mode := controller.mode in [BuildController.Mode.PLACE, BuildController.Mode.MOVE, BuildController.Mode.LAND]
 	_confirm_btn.visible = building_mode
 	_cancel_btn.visible = building_mode
+	_rotate_btn.visible = controller.mode in [BuildController.Mode.PLACE, BuildController.Mode.MOVE]
 	_undo_btn.visible = _undo_available
 	_confirm_row.visible = building_mode or _undo_available
 	if building_mode and not _ghost_shown:

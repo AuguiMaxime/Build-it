@@ -71,7 +71,22 @@ func _ready() -> void:
 	ctrl.confirm()
 	assert(tree.origin == e + Vector2i(-3, -12) and world.building_at(e + Vector2i(-2, -8)) == null)
 
+	# --- Orientation automatique : la façade se tourne vers le chemin ---
+	var hd := Catalog.get_by_id(&"hotdog")
+	assert(world.best_rotation(e + Vector2i(-1, -12), hd) == 1) # chemin à droite (+u)
+	assert(world.best_rotation(e + Vector2i(1, -12), hd) == 3) # chemin à gauche (-u)
+	assert(world.best_rotation(e + Vector2i(4, -9), hd) == 2) # chemin derrière (-v)
+	ctrl.select_building(hd)
+	ctrl._on_tap(world.cell_center(e + Vector2i(-1, -13)))
+	ctrl.confirm()
+	var oriented := world.building_at(e + Vector2i(-1, -13))
+	assert(oriented != null and oriented.rot == 1)
+	ctrl.cancel()
+	var bc := Catalog.get_by_id(&"bumper_cars") # 3x2 : l'emprise pivote
+	assert(bc.footprint(1) == Vector2i(2, 3))
+
 	# --- Amélioration ---
+	GameState.earn(2000, "objectifs")
 	assert(world.upgrade_building(carousel) and carousel.level == 2 and carousel.capacity() == 8)
 
 	# --- Simulation ---
@@ -168,6 +183,7 @@ func _ready() -> void:
 	assert(c2 != null and c2.ticket_price == 0)
 	assert(world2.building_at(hotdog_origin).ticket_price == 6)
 	assert(c2.level == 2 and world2.owned_chunks.size() == 5 and world2.land_bought == 1)
+	assert(world2.building_at(e + Vector2i(-1, -13)).rot == 1)
 	assert(GameState.reviews.size() > 0)
 	print("Rechargement OK : %d $, jour %d, %d chemins, %d bâtiments, %d déchets, objectif %d" % [
 		GameState.money, GameState.day, paths_saved, buildings_saved, litter_saved, Objectives.index])

@@ -59,6 +59,11 @@ const CATEGORY_INFO := {
 @export var fatigue_relief: float = 0.0
 
 
+## Emprise selon l'orientation (0..3) : les quarts de tour impairs échangent largeur et profondeur.
+func footprint(rot: int) -> Vector2i:
+	return size if rot % 2 == 0 else Vector2i(size.y, size.x)
+
+
 func is_usable() -> bool:
 	return kind != Kind.DECOR and capacity > 0
 

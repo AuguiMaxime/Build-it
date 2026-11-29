@@ -30,6 +30,10 @@ var _last_painted := Vector2i(-999, -999)
 var _chunk := Vector2i(-1, -1)
 var _undo_building: Building
 var _undo_until := 0
+## Orientation de l'aperçu ; automatique (face au chemin) tant qu'on n'a pas pivoté à la main
+var _rot := 0
+var _manual_rot := false
+var _ghost_cell := Vector2i.ZERO
 
 
 func setup(w: IsoWorld, cam: TouchCamera) -> void:
@@ -65,6 +69,8 @@ func pending_cost() -> int:
 func select_building(d: BuildingData) -> void:
 	_reset()
 	_selected = d
+	_rot = 0
+	_manual_rot = false
 	_set_mode(Mode.PLACE, "Cliquez sur le terrain pour poser le bâtiment")
 
 
@@ -72,9 +78,11 @@ func start_move(b: Building) -> void:
 	_reset()
 	_selected = b.data
 	_moving = b
+	_rot = b.rot
+	_manual_rot = true
 	b.modulate.a = 0.35
 	_set_mode(Mode.MOVE, "Choisissez le nouvel emplacement, puis validez")
-	_move_ghost(b.origin + (b.data.size - Vector2i.ONE) / 2)
+	_move_ghost(b.origin + (b.fsize() - Vector2i.ONE) / 2)
 
 
 func select_path() -> void:
@@ -104,10 +112,10 @@ func confirm() -> void:
 		Mode.PLACE:
 			if _ghost == null:
 				return
-			if not world.can_place(_selected, _ghost.origin):
+			if not world.can_place(_selected, _ghost.origin, null, _rot):
 				GameState.notify.emit("Emplacement occupé")
 				return
-			var b := world.place_building(_selected, _ghost.origin)
+			var b := world.place_building(_selected, _ghost.origin, false, _rot)
 			if b:
 				world.float_text(b.global_position + Vector2(0, -b.data.height - 10), "-%d $" % _selected.cost, UiTheme.BAD)
 				_undo_building = b
@@ -119,7 +127,7 @@ func confirm() -> void:
 			else:
 				_refresh_ghost()
 		Mode.MOVE:
-			if _ghost and world.move_building(_moving, _ghost.origin):
+			if _ghost and world.move_building(_moving, _ghost.origin, _rot):
 				GameState.notify.emit("%s déplacé" % _selected.display_name)
 				cancel()
 		Mode.LAND:
@@ -128,6 +136,21 @@ func confirm() -> void:
 				_chunk = Vector2i(-1, -1)
 				world.highlighted_chunk = _chunk
 				ghost_changed.emit(false, false)
+
+
+## Quart de tour de l'aperçu (bouton Pivoter ou touche R).
+func rotate() -> void:
+	if (mode != Mode.PLACE and mode != Mode.MOVE) or _selected == null:
+		return
+	_rot = (_rot + 1) % 4
+	_manual_rot = true
+	if _ghost:
+		_move_ghost(_ghost_cell)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
+		rotate()
 
 
 ## Annule la dernière construction (remboursement complet).
@@ -199,7 +222,7 @@ func _is_on_ghost(world_pos: Vector2) -> bool:
 
 ## Cherche, en spirale, une case où le bâtiment tient (de préférence près d'un chemin).
 func _nearest_free_cell(center: Vector2i) -> Vector2i:
-	var half := (_selected.size - Vector2i.ONE) / 2
+	var half := (_selected.footprint(_rot) - Vector2i.ONE) / 2
 	var fallback := Vector2i(-1, -1)
 	for r in range(0, 14):
 		for dx in range(-r, r + 1):
@@ -208,7 +231,7 @@ func _nearest_free_cell(center: Vector2i) -> Vector2i:
 					continue
 				var cell := center + Vector2i(dx, dy)
 				var origin := cell - half
-				if not world.can_place(_selected, origin):
+				if not world.can_place(_selected, origin, null, _rot):
 					continue
 				if _touches_path(origin):
 					return cell
@@ -220,7 +243,7 @@ func _nearest_free_cell(center: Vector2i) -> Vector2i:
 func _touches_path(origin: Vector2i) -> bool:
 	if not _selected.is_usable():
 		return true
-	for c in world.footprint_cells(origin, _selected.size):
+	for c in world.footprint_cells(origin, _selected.footprint(_rot)):
 		for n in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 			if world.is_walkable(c + n):
 				return true
@@ -228,14 +251,21 @@ func _touches_path(origin: Vector2i) -> bool:
 
 
 func _move_ghost(cell: Vector2i) -> void:
+	_ghost_cell = cell
+	# Orientation automatique : la façade se tourne vers le chemin le plus proche
+	if not _manual_rot:
+		var r := world.best_rotation(cell, _selected)
+		if r >= 0:
+			_rot = r
 	# On centre l'emprise sur la case visée.
-	var origin := cell - (_selected.size - Vector2i.ONE) / 2
+	var origin := cell - (_selected.footprint(_rot) - Vector2i.ONE) / 2
 	if _ghost == null:
 		_ghost = BuildingScript.new()
-		_ghost.setup(_selected, origin, world, true)
+		_ghost.setup(_selected, origin, world, true, _rot)
 		_ghost.z_index = 10
 		world.add_child(_ghost)
-	elif _ghost.origin != origin:
+	else:
+		_ghost.rot = _rot
 		_ghost.move_to(origin)
 	_refresh_ghost()
 
@@ -243,7 +273,7 @@ func _move_ghost(cell: Vector2i) -> void:
 func _refresh_ghost() -> void:
 	if _ghost == null:
 		return
-	var ok := world.can_place(_selected, _ghost.origin, _moving)
+	var ok := world.can_place(_selected, _ghost.origin, _moving, _rot)
 	if mode == Mode.PLACE:
 		ok = ok and GameState.can_afford(_selected.cost)
 	_ghost.ghost_valid = ok

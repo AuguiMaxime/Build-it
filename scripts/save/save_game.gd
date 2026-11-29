@@ -36,6 +36,7 @@ static func save(world: IsoWorld) -> bool:
 			"condition": b.condition,
 			"broken": b.broken,
 			"level": b.level,
+			"rot": b.rot,
 		})
 	var data := {
 		"version": VERSION,
@@ -95,9 +96,10 @@ static func load_into(world: IsoWorld) -> bool:
 		if def == null:
 			continue # bâtiment retiré du catalogue depuis
 		var origin := Vector2i(int(bd["x"]), int(bd["y"])) + shift
-		for c in world.footprint_cells(origin, def.size):
+		var rot := int(bd.get("rot", 0))
+		for c in world.footprint_cells(origin, def.footprint(rot)):
 			world.own_chunk_of(c)
-		var b := world.place_building(def, origin, true)
+		var b := world.place_building(def, origin, true, rot)
 		if b:
 			b.level = clampi(int(bd.get("level", 1)), 1, Building.MAX_LEVEL)
 			# Depuis la v0.4 les attractions sont gratuites

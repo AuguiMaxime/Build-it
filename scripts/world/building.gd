@@ -20,6 +20,8 @@ var total_riders: int = 0
 var total_revenue: int = 0
 var condition: float = 100.0 ## état 0..100
 var level: int = 1 ## améliorations : +35 % capacité, +30 % attrait par niveau
+## Orientation : 0 = façade vers +v (avant-gauche), 1 = +u (avant-droite), 2 = -v, 3 = -u
+var rot: int = 0
 var broken := false
 ## Mécanicien déjà en route (évite d'en envoyer deux)
 var mechanic_assigned := false
@@ -36,17 +38,18 @@ var _spin := 0.0
 var _poly: PackedVector2Array ## losange de l'emprise, relatif à position
 
 
-func setup(d: BuildingData, o: Vector2i, w: IsoWorld, ghost := false) -> void:
+func setup(d: BuildingData, o: Vector2i, w: IsoWorld, ghost := false, r := 0) -> void:
 	data = d
 	world = w
 	is_ghost = ghost
+	rot = r
 	ticket_price = d.ticket_price
 	move_to(o)
 
 
 func move_to(o: Vector2i) -> void:
 	origin = o
-	var poly := world.footprint_polygon(origin, data.size)
+	var poly := world.footprint_polygon(origin, fsize())
 	# L'origine du nœud = pointe basse, pour un tri en Y correct.
 	position = poly[2]
 	_poly = PackedVector2Array()
@@ -56,7 +59,16 @@ func move_to(o: Vector2i) -> void:
 
 
 func cells() -> Array[Vector2i]:
-	return world.footprint_cells(origin, data.size)
+	return world.footprint_cells(origin, fsize())
+
+
+func fsize() -> Vector2i:
+	return data.footprint(rot)
+
+
+func set_rot(r: int) -> void:
+	rot = posmod(r, 4)
+	move_to(origin)
 
 
 ## Prix "juste" : au-delà, les visiteurs boudent.
@@ -282,7 +294,7 @@ func _draw() -> void:
 		draw_texture(data.texture, Vector2(-tex_size.x * 0.5, -tex_size.y), tint)
 	else:
 		var t := Time.get_ticks_msec() / 1000.0
-		art_top = BuildingArt.draw(self, data, top, tint, t, running and not broken, level if not is_ghost else 1)
+		art_top = BuildingArt.draw(self, data, top, tint, t, running and not broken, level if not is_ghost else 1, rot)
 
 	if selected and data.bin_radius > 0:
 		# Zone couverte par la poubelle

@@ -209,6 +209,38 @@ func footprint_polygon(origin: Vector2i, size: Vector2i) -> PackedVector2Array:
 	return PackedVector2Array([top, right, bottom, left])
 
 
+## Cases juste devant la façade d'un bâtiment (là où doit passer le chemin).
+func front_cells(origin: Vector2i, data: BuildingData, rot: int) -> Array[Vector2i]:
+	var f := data.footprint(rot)
+	var out: Array[Vector2i] = []
+	match rot:
+		0:
+			for i in f.x: out.append(origin + Vector2i(i, f.y))
+		1:
+			for j in f.y: out.append(origin + Vector2i(f.x, j))
+		2:
+			for i in f.x: out.append(origin + Vector2i(i, -1))
+		_:
+			for j in f.y: out.append(origin + Vector2i(-1, j))
+	return out
+
+
+## Meilleure orientation : celle dont la façade touche le plus de chemin (-1 si aucune).
+func best_rotation(origin_center: Vector2i, data: BuildingData) -> int:
+	var best := -1
+	var best_n := 0
+	for r in 4:
+		var origin := origin_center - (data.footprint(r) - Vector2i.ONE) / 2
+		var n := 0
+		for c in front_cells(origin, data, r):
+			if is_walkable(c):
+				n += 1
+		if n > best_n:
+			best_n = n
+			best = r
+	return best
+
+
 func footprint_cells(origin: Vector2i, size: Vector2i) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
 	for x in size.x:
@@ -241,21 +273,21 @@ func find_path(from: Vector2i, to: Vector2i) -> PackedVector2Array:
 
 # --- Construction ---------------------------------------------------------------
 
-func can_place(data: BuildingData, origin: Vector2i, ignore: Building = null) -> bool:
-	for c in footprint_cells(origin, data.size):
+func can_place(data: BuildingData, origin: Vector2i, ignore: Building = null, rot := 0) -> bool:
+	for c in footprint_cells(origin, data.footprint(rot)):
 		if not is_free(c, ignore):
 			return false
 	return true
 
 
 ## free = true : pas de paiement (utilisé au chargement d'une sauvegarde).
-func place_building(data: BuildingData, origin: Vector2i, free := false) -> Building:
-	if not can_place(data, origin):
+func place_building(data: BuildingData, origin: Vector2i, free := false, rot := 0) -> Building:
+	if not can_place(data, origin, null, rot):
 		return null
 	if not free and not GameState.spend(data.cost, "construction"):
 		return null
 	var b: Building = BuildingScript.new()
-	b.setup(data, origin, self)
+	b.setup(data, origin, self, false, rot)
 	for c in b.cells():
 		_occupied[c] = b
 	objects.add_child(b)
@@ -309,12 +341,15 @@ func demolish(b: Building, refund_ratio := 0.5) -> void:
 
 
 ## Déplace un bâtiment existant (gratuit). Les visiteurs en file repartent.
-func move_building(b: Building, origin: Vector2i) -> bool:
-	if not can_place(b.data, origin, b):
+func move_building(b: Building, origin: Vector2i, rot := -1) -> bool:
+	if rot < 0:
+		rot = b.rot
+	if not can_place(b.data, origin, b, rot):
 		return false
 	for c in b.cells():
 		_occupied.erase(c)
 	b.release_all(0.0)
+	b.rot = rot
 	b.move_to(origin)
 	for c in b.cells():
 		_occupied[c] = b
