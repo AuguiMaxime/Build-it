@@ -1,8 +1,10 @@
 class_name IsoWorld
 extends Node2D
-## Le parc : grille isométrique, chemins, bâtiments, pathfinding et spawn des visiteurs.
+## Le parc : grille isométrique, chemins, bâtiments, pathfinding, déchets,
+## personnel et spawn des visiteurs.
 
 signal buildings_changed
+signal staff_changed
 
 const MAP_SIZE := Vector2i(40, 40)
 const TILE_SIZE := Vector2i(64, 32)
@@ -16,9 +18,12 @@ const TILE_ENTRANCE := 3
 
 const VisitorScript := preload("res://scripts/world/visitor.gd")
 const BuildingScript := preload("res://scripts/world/building.gd")
+const StaffScript := preload("res://scripts/world/staff.gd")
+const MAX_LITTER := 3 ## déchets max par case
 
 var entrance_cell := Vector2i(MAP_SIZE.x / 2, MAP_SIZE.y - 1)
 var buildings: Array[Building] = []
+var staff: Array[Staff] = []
 
 var ground: TileMapLayer
 ## Conteneur trié en Y : bâtiments + visiteurs se masquent correctement.
@@ -27,6 +32,9 @@ var objects: Node2D
 var _astar := AStarGrid2D.new()
 var _occupied: Dictionary = {} ## Vector2i -> Building
 var _spawn_timer := 0.0
+var _litter: Dictionary = {} ## Vector2i -> nb de déchets
+var _litter_claims: Dictionary = {} ## Vector2i -> Staff
+var _litter_layer: Node2D
 
 
 func _ready() -> void:
@@ -34,6 +42,11 @@ func _ready() -> void:
 	ground.name = "Ground"
 	ground.tile_set = _build_tileset()
 	add_child(ground)
+
+	_litter_layer = Node2D.new()
+	_litter_layer.name = "Litter"
+	_litter_layer.draw.connect(_draw_litter)
+	add_child(_litter_layer)
 
 	objects = Node2D.new()
 	objects.name = "Objects"
@@ -181,7 +194,7 @@ func can_place(data: BuildingData, origin: Vector2i) -> bool:
 func place_building(data: BuildingData, origin: Vector2i, free := false) -> Building:
 	if not can_place(data, origin):
 		return null
-	if not free and not GameState.spend(data.cost):
+	if not free and not GameState.spend(data.cost, "construction"):
 		return null
 	var b: Building = BuildingScript.new()
 	b.setup(data, origin, self)
@@ -189,8 +202,9 @@ func place_building(data: BuildingData, origin: Vector2i, free := false) -> Buil
 		_occupied[c] = b
 	objects.add_child(b)
 	buildings.append(b)
+
 	buildings_changed.emit()
-	if not free and data.kind != BuildingData.Kind.DECOR and access_cells(b).is_empty():
+	if not free and data.is_usable() and access_cells(b).is_empty():
 		GameState.notify.emit("%s n'est relié à aucun chemin !" % data.display_name)
 	return b
 
@@ -198,7 +212,7 @@ func place_building(data: BuildingData, origin: Vector2i, free := false) -> Buil
 func place_path(cell: Vector2i) -> bool:
 	if not is_free(cell):
 		return false
-	if not GameState.spend(Catalog.PATH_COST):
+	if not GameState.spend(Catalog.PATH_COST, "construction"):
 		return false
 	_set_walkable(cell, TILE_PATH)
 	return true
@@ -213,6 +227,7 @@ func bulldoze(cell: Vector2i) -> bool:
 	if is_walkable(cell) and cell != entrance_cell:
 		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
 		_astar.set_point_solid(cell, true)
+		clean(cell)
 		return true
 	return false
 
@@ -221,7 +236,7 @@ func demolish(b: Building) -> void:
 	for c in b.cells():
 		_occupied.erase(c)
 	buildings.erase(b)
-	GameState.earn(b.data.cost / 2)
+	GameState.earn(b.data.cost / 2, "reventes")
 	b.demolish()
 	buildings_changed.emit()
 
@@ -239,6 +254,8 @@ func clear_paths() -> void:
 	for c in path_cells():
 		ground.set_cell(c, 0, Vector2i(TILE_GRASS, 0))
 		_astar.set_point_solid(c, true)
+	_litter.clear()
+	_litter_layer.queue_redraw()
 
 
 func restore_path(cell: Vector2i) -> void:
@@ -271,7 +288,7 @@ func _try_spawn_visitor() -> void:
 	v.setup(self, entrance_cell)
 	objects.add_child(v)
 	GameState.visitor_entered()
-	GameState.earn(GameState.entry_fee)
+	GameState.earn(GameState.entry_fee, "entrees")
 
 
 func _on_day_passed(_day: int) -> void:
@@ -279,7 +296,12 @@ func _on_day_passed(_day: int) -> void:
 	for b in buildings:
 		total += b.data.upkeep
 	if total > 0:
-		GameState.charge(total)
+		GameState.charge(total, "entretien")
+	var salaries := 0
+	for st in staff:
+		salaries += Catalog.STAFF[Staff.role_key(st.role)].salary
+	if salaries > 0:
+		GameState.charge(salaries, "salaires")
 
 
 func _update_park_scores() -> void:
@@ -292,9 +314,126 @@ func _update_park_scores() -> void:
 				# La variété compte : un doublon rapporte moitié moins.
 				ride += b.data.appeal * (0.5 if seen.has(b.data.id) else 1.0)
 				seen[b.data.id] = true
-			BuildingData.Kind.SHOP:
+			BuildingData.Kind.SHOP, BuildingData.Kind.SERVICE:
 				ride += b.data.appeal
 			BuildingData.Kind.DECOR:
 				decor += b.data.appeal
 	GameState.ride_score = ride
 	GameState.decor_score = decor
+
+
+# --- Déchets ----------------------------------------------------------------------
+
+func litter_at(cell: Vector2i) -> int:
+	return _litter.get(cell, 0)
+
+
+func litter_cells() -> Array:
+	return _litter.keys()
+
+
+func total_litter() -> int:
+	var n := 0
+	for c in _litter:
+		n += _litter[c]
+	return n
+
+
+func add_litter(cell: Vector2i, amount := 1) -> void:
+	if not is_walkable(cell):
+		return
+	_litter[cell] = mini(MAX_LITTER, litter_at(cell) + amount)
+	_update_cleanliness()
+
+
+func clean(cell: Vector2i) -> void:
+	if _litter.erase(cell):
+		_litter_claims.erase(cell)
+		_update_cleanliness()
+
+
+func is_litter_claimed(cell: Vector2i) -> bool:
+	return _litter_claims.has(cell) and is_instance_valid(_litter_claims[cell])
+
+
+func claim_litter(cell: Vector2i, by: Staff) -> void:
+	_litter_claims[cell] = by
+
+
+func unclaim_litter(cell: Vector2i) -> void:
+	_litter_claims.erase(cell)
+
+
+## Une poubelle couvre-t-elle cette case ?
+func bin_near(cell: Vector2i) -> bool:
+	for b in buildings:
+		var r := b.data.bin_radius
+		if r <= 0:
+			continue
+		var o := b.origin
+		if cell.x >= o.x - r and cell.x <= o.x + r and cell.y >= o.y - r and cell.y <= o.y + r:
+			return true
+	return false
+
+
+func _update_cleanliness() -> void:
+	# Propreté relative à la taille du parc (nb de cases de chemin)
+	var paths := maxi(20, path_cells().size())
+	GameState.cleanliness = clampf(100.0 - 100.0 * total_litter() / (paths * 0.6), 0.0, 100.0)
+	_litter_layer.queue_redraw()
+
+
+func _draw_litter() -> void:
+	for c in _litter:
+		var center := cell_center(c)
+		var h := absi(hash(c))
+		for i in _litter[c]:
+			var ox := float((h >> (i * 4)) % 24) - 12.0
+			var oy := float((h >> (i * 4 + 2)) % 10) - 5.0
+			var p := center + Vector2(ox, oy)
+			_litter_layer.draw_rect(Rect2(p, Vector2(4, 3)), Color(0.95, 0.95, 0.9))
+			_litter_layer.draw_rect(Rect2(p + Vector2(1, 3), Vector2(3, 1)), Color(0, 0, 0, 0.3))
+
+
+# --- Personnel ---------------------------------------------------------------------
+
+func staff_count(role: Staff.Role) -> int:
+	var n := 0
+	for st in staff:
+		if st.role == role:
+			n += 1
+	return n
+
+
+func hire(role: Staff.Role) -> void:
+	var st: Staff = StaffScript.new()
+	st.setup(self, role, entrance_cell)
+	objects.add_child(st)
+	staff.append(st)
+	staff_changed.emit()
+
+
+func fire(role: Staff.Role) -> bool:
+	for i in range(staff.size() - 1, -1, -1):
+		if staff[i].role == role:
+			var st := staff[i]
+			staff.remove_at(i)
+			st.dismiss()
+			staff_changed.emit()
+			return true
+	return false
+
+
+func litter_to_save() -> Array:
+	var out := []
+	for c in _litter:
+		out.append([c.x, c.y, _litter[c]])
+	return out
+
+
+func restore_litter(arr: Array) -> void:
+	for e in arr:
+		var c := Vector2i(int(e[0]), int(e[1]))
+		if is_walkable(c):
+			_litter[c] = clampi(int(e[2]), 1, MAX_LITTER)
+	_update_cleanliness()

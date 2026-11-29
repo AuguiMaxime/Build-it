@@ -23,37 +23,59 @@ Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour 
 | Tracer un chemin / détruire | glisser | clic-glisser |
 | Infos d'un bâtiment | toucher le bâtiment | clic |
 
-## Boucle de jeu (v0.1)
+## Contenu (v0.3)
 
+**Construction**
 - **Chemins** à 10 $ la case. Les visiteurs ne marchent que dessus et entrent par la case rouge.
-- **Attractions** : elles ont une file d'attente, une capacité, une durée de cycle et un prix du ticket. Chacune apporte du bonheur.
-- **Stands** (hot-dog, boissons) : ils calment la faim. Un visiteur affamé devient malheureux.
-- **Décor** (arbres, fontaine) : il augmente la popularité.
-- **Popularité** : elle tend vers une cible calculée à partir du bonheur moyen des visiteurs qui repartent (50 %), de l'attrait des attractions (35 %, un doublon compte moitié) et du décor (15 %). Un prix d'entrée au-dessus de 15 $ la fait baisser.
-- **Flux de visiteurs** : la fréquence d'arrivée et la capacité du parc augmentent avec la popularité et diminuent avec le prix d'entrée.
-- **Entretien** : chaque bâtiment coûte un montant par jour (1 jour = 60 s de jeu).
-- **Déblocages** : les grosses attractions demandent un niveau minimum de popularité.
-- **Prix des tickets** : réglables bâtiment par bâtiment depuis le panneau d'info. Au-dessus du prix conseillé, les visiteurs choisissent moins l'attraction. Au-delà de 1,5× ce prix, ils repartent plus grincheux, ce qui fait baisser la popularité. En dessous, l'attraction attire plus de monde mais rapporte moins par visiteur.
-- **Sauvegarde** : automatique chaque jour de jeu et quand l'appli passe en arrière-plan, plus manuelle depuis le Menu. Elle est stockée dans `user://save.json` et rechargée au lancement. Le Menu permet aussi de lancer une nouvelle partie.
+- **18 bâtiments** en 4 onglets :
+  - Attractions (7) : manège, tasses, autos-tamponneuses, grande roue, maison hantée, montagnes russes, chute libre.
+  - Boutiques (4) : hot-dog, boissons, glacier, restaurant.
+  - Services (3) : toilettes, banc, poubelle.
+  - Décor (4) : arbre, fleurs, fontaine, statue.
+- **Déblocages** : les plus gros bâtiments demandent un niveau de popularité minimum.
+
+**Visiteurs**
+- 4 besoins qui augmentent avec le temps : **faim, soif, toilettes, fatigue**. Un besoin non satisfait fait baisser le bonheur, puis le visiteur se plaint.
+- Ils choisissent leur destination selon leurs envies, leurs besoins, ce qu'ils ont déjà fait et le rapport qualité/prix.
+- Après la nourriture ou une boisson, ils gardent un déchet. Sans **poubelle** à proximité, ils le jettent par terre. Les chemins sales rendent les visiteurs malheureux et font baisser la **propreté**.
+- **Avis des visiteurs** dans le panneau Parc : les plaintes les plus fréquentes, pour savoir quoi construire.
+
+**Gestion**
+- **Usure et pannes** : chaque cycle use les attractions. En dessous de 60 % d'état, elles peuvent tomber en panne. On peut réparer à la main (payant) ou embaucher des mécaniciens.
+- **Personnel** avec salaires journaliers :
+  - **agents d'entretien** : ramassent les déchets ;
+  - **mécaniciens** : réparent les pannes en priorité, puis entretiennent les attractions usées.
+- **Prix** réglables : entrée du parc et ticket de chaque bâtiment. Trop cher, les visiteurs boudent et se plaignent.
+- **Popularité** = 45 % bonheur moyen + 30 % attractions (un doublon compte moitié) + 10 % décor + 15 % propreté, avec une pénalité si l'entrée est trop chère. Elle fixe le flux et la capacité de visiteurs.
+- **Finances** par catégorie, aujourd'hui et hier : entrées, tickets, boutiques, entretien, salaires, réparations.
+
+**Progression**
+- **15 objectifs** qui servent de tutoriel puis de campagne, chacun récompensé en argent. Le dernier (« Parc légendaire » : 120 visiteurs et 85 de popularité) déclenche la victoire, puis la partie continue en jeu libre.
+- **Gains hors-ligne** : en revenant dans le jeu, on touche 10 % du bénéfice de la veille par minute d'absence, plafonné à 2 h.
+- **Sauvegarde** automatique (chaque jour de jeu et quand l'appli passe en arrière-plan) et manuelle. Elle contient le parc, le personnel, les déchets, l'état des attractions et les objectifs. Le Menu propose aussi une nouvelle partie.
+
+![Panneau du parc](docs/screenshot_parc.png)
 
 ## Architecture
 
 ```
 scenes/main.tscn                 Scène principale (World, Camera, BuildController, HUD)
 scripts/
-  autoload/game_state.gd         Argent, popularité, jours, vitesse (autoload "GameState")
+  autoload/game_state.gd         Argent, popularité, jours, finances, plaintes (autoload "GameState")
+  autoload/objectives.gd         Campagne d'objectifs + victoire (autoload "Objectives")
   data/building_data.gd          Resource décrivant un bâtiment (coût, taille, attrait…)
   data/catalog.gd                Liste des bâtiments + équilibrage
-  world/iso_world.gd             Grille iso (TileMapLayer), chemins, A*, spawn, entretien
-  world/building.gd              Bâtiment posé : file d'attente, cycles, rendu placeholder
-  world/visitor.gd               IA visiteur : choix, déplacement, besoins, humeur
+  world/iso_world.gd             Grille iso, chemins, A*, déchets, personnel, spawn, entretien
+  world/building.gd              Bâtiment posé : file, cycles, usure/pannes, rendu placeholder
+  world/visitor.gd               IA visiteur : choix, besoins, déchets, plaintes, humeur
+  world/staff.gd                 Personnel : agents d'entretien, mécaniciens
   camera/touch_camera.gd         Pan / pinch-zoom, détection tap vs glisser
   build/build_controller.gd      Modes : placer, chemin, bulldozer
   save/save_game.gd              Sauvegarde / chargement JSON (écriture atomique)
-  ui/hud.gd                      Interface construite en code (barres, menu, panneau d'info)
+  ui/hud.gd                      Interface en code : barres, onglets, panneaux, dialogues
 assets/tiles/ground_atlas.png    Tuiles iso placeholder 64×32
 tools/gen_placeholder_tiles.py   Régénère l'atlas placeholder (Python + Pillow)
-tests/smoke_test.tscn            Simule quelques jours de parc et vérifie que tout tourne
+tests/smoke_test.tscn            Simule 5 jours de parc et vérifie tous les systèmes
 ```
 
 Quelques choix techniques :
@@ -75,14 +97,11 @@ Quelques choix techniques :
 godot --headless --path . res://tests/smoke_test.tscn
 ```
 
-## Prochaines étapes
+## Ce qu'il reste pour une version publiable
 
-- [x] Sauvegarde / chargement (JSON dans `user://`)
-- [x] Panneau d'info en touchant un bâtiment (prix du ticket réglable, stats)
-- [ ] Rotation des bâtiments + prévisualisation pendant le glisser
-- [ ] Besoins supplémentaires : soif, toilettes, fatigue (bancs)
-- [ ] Personnel : agents d'entretien, mécaniciens (pannes)
-- [ ] Propreté / poubelles
-- [ ] Gains hors-ligne (idle) + pub récompensée
-- [ ] Vrais sprites iso
-- [ ] Export Android
+- [ ] Vrais sprites iso (sol, bâtiments, visiteurs animés)
+- [ ] Sons et musique
+- [ ] Rotation des bâtiments
+- [ ] Équilibrage sur de vraies parties (courbe d'argent, rythme des déblocages)
+- [ ] Export Android + icône/écran de démarrage + fiche Play Store
+- [ ] Pub récompensée (ex. doubler les gains hors-ligne)

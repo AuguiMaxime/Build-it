@@ -13,6 +13,7 @@ func _ready() -> void:
 	# Sur mobile, on veut pouvoir sauvegarder avant que l'OS ferme l'appli.
 	get_tree().auto_accept_quit = false
 
+	Objectives.world = world
 	var loaded := SaveGame.load_into(world)
 
 	controller.setup(world, camera)
@@ -21,6 +22,8 @@ func _ready() -> void:
 	hud.save_requested.connect(_save.bind(true))
 	hud.new_game_requested.connect(_new_game)
 	GameState.day_passed.connect(_on_day_passed)
+	Objectives.objective_completed.connect(_on_objective_completed)
+	Objectives.campaign_won.connect(_on_campaign_won)
 
 	# Bornes de la caméra = étendue de la carte iso
 	var poly := world.footprint_polygon(Vector2i.ZERO, IsoWorld.MAP_SIZE)
@@ -31,8 +34,15 @@ func _ready() -> void:
 
 	if loaded:
 		GameState.notify.emit("Partie chargée — jour %d" % GameState.day)
+		if SaveGame.last_offline_gain > 0:
+			hud.show_dialog("Bon retour !",
+				"Pendant vos %d minutes d'absence, le parc a rapporté %d $." % [SaveGame.last_offline_minutes, SaveGame.last_offline_gain])
 	else:
-		GameState.notify.emit("Bienvenue ! Tracez des chemins et construisez une première attraction.")
+		hud.show_dialog("Bienvenue dans Build-it !",
+			"Vous héritez d'un terrain et de %d $.\n\n" % GameState.money
+			+ "Tracez des chemins depuis l'entrée rouge, construisez des attractions, "
+			+ "nourrissez et désaltérez vos visiteurs, gardez le parc propre.\n\n"
+			+ "Suivez les objectifs en haut à gauche pour devenir un parc légendaire !")
 
 
 func _notification(what: int) -> void:
@@ -62,7 +72,18 @@ func _save(manual: bool) -> void:
 		GameState.notify.emit("Partie sauvegardée" if ok else "Échec de la sauvegarde")
 
 
+func _on_objective_completed(_index: int, reward: int) -> void:
+	GameState.notify.emit("Objectif atteint ! +%d $" % reward)
+
+
+func _on_campaign_won() -> void:
+	hud.show_dialog("Parc légendaire !",
+		"Bravo, votre parc est devenu une référence. Vous pouvez continuer à l'agrandir en jeu libre.")
+	_save(false)
+
+
 func _new_game() -> void:
 	SaveGame.delete()
 	GameState.reset()
+	Objectives.reset()
 	get_tree().reload_current_scene()

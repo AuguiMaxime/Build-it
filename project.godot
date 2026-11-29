@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 [autoload]
 
 GameState="*res://scripts/autoload/game_state.gd"
+Objectives="*res://scripts/autoload/objectives.gd"
 
 [display]
 
