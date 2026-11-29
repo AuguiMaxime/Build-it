@@ -52,8 +52,12 @@ func _ready() -> void:
 	var ctrl: BuildController = main.get_node("BuildController")
 	var nb := world.buildings.size()
 	ctrl.select_building(Catalog.get_by_id(&"flowers"))
+	ctrl.confirm() # pas encore posé : ne fait rien
+	ctrl._on_tap(world.cell_center(e + Vector2i(2, -12)))
+	ctrl._on_tap(world.cell_center(e + Vector2i(3, -12))) # on le déplace
 	assert(world.buildings.size() == nb) # rien n'est construit tant qu'on ne valide pas
 	ctrl.confirm()
+	assert(world.building_at(e + Vector2i(3, -12)) != null)
 	assert(world.buildings.size() == nb + 1)
 	money_before = GameState.money
 	ctrl.undo()
@@ -125,7 +129,8 @@ func _ready() -> void:
 		elif a.begins_with("--shot-build="):
 			await _shot(hud, func() -> void:
 				hud._select_category(BuildingData.Category.THRILL)
-				main.get_node("BuildController").select_building(Catalog.get_by_id(&"pirate_ship")), a.trim_prefix("--shot-build="))
+				main.get_node("BuildController").select_building(Catalog.get_by_id(&"pirate_ship"))
+				main.get_node("BuildController")._on_tap(main.get_node("World").cell_center(main.get_node("World").entrance_cell + Vector2i(3, -13))), a.trim_prefix("--shot-build="))
 	GameState.set_speed(8.0)
 
 	# --- Prix (seuls les commerces vendent, les attractions sont gratuites) ---

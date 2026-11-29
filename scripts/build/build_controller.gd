@@ -1,8 +1,9 @@
 class_name BuildController
 extends Node
 ## Modes de construction : placer, déplacer, chemins, bulldozer, achat de terrain.
-## Placement en deux temps : on pose le fantôme (il ne se construit PAS tout seul),
-## on l'ajuste (glisser, retoucher ailleurs), puis on valide avec "Construire".
+## Placement : un clic sur le terrain pose le bâtiment en aperçu (il ne se construit
+## PAS tout seul). On peut le faire glisser ou recliquer ailleurs pour le déplacer,
+## puis on valide avec le bouton "Construire".
 ## Juste après une construction, "Annuler" la rembourse intégralement.
 
 signal mode_changed(hint: String)
@@ -25,8 +26,6 @@ var camera: TouchCamera
 var _selected: BuildingData
 var _ghost: Building
 var _moving: Building
-## Sur PC le fantôme suit la souris jusqu'au premier clic, ensuite il reste posé.
-var _pinned := false
 var _last_painted := Vector2i(-999, -999)
 var _chunk := Vector2i(-1, -1)
 var _undo_building: Building
@@ -66,10 +65,7 @@ func pending_cost() -> int:
 func select_building(d: BuildingData) -> void:
 	_reset()
 	_selected = d
-	_set_mode(Mode.PLACE, "Placez le bâtiment, ajustez-le, puis validez")
-	# Fantôme posé sur l'emplacement libre le plus proche du centre de l'écran
-	_move_ghost(_nearest_free_cell(world.world_to_cell(camera.position)))
-	_pinned = false
+	_set_mode(Mode.PLACE, "Cliquez sur le terrain pour poser le bâtiment")
 
 
 func start_move(b: Building) -> void:
@@ -79,7 +75,6 @@ func start_move(b: Building) -> void:
 	b.modulate.a = 0.35
 	_set_mode(Mode.MOVE, "Choisissez le nouvel emplacement, puis validez")
 	_move_ghost(b.origin + (b.data.size - Vector2i.ONE) / 2)
-	_pinned = true
 
 
 func select_path() -> void:
@@ -118,7 +113,11 @@ func confirm() -> void:
 				_undo_building = b
 				_undo_until = Time.get_ticks_msec() + int(UNDO_WINDOW * 1000)
 				undo_changed.emit(true)
-			_refresh_ghost()
+				# Construit : on enlève l'aperçu, un nouveau clic en posera un autre
+				_clear_ghost()
+				mode_changed.emit("Construit ! Cliquez ailleurs pour en poser un autre, ou fermez")
+			else:
+				_refresh_ghost()
 		Mode.MOVE:
 			if _ghost and world.move_building(_moving, _ghost.origin):
 				GameState.notify.emit("%s déplacé" % _selected.display_name)
@@ -169,9 +168,10 @@ func _on_tap(world_pos: Vector2) -> void:
 		Mode.NONE:
 			building_selected.emit(world.building_at(cell))
 		Mode.PLACE, Mode.MOVE:
-			# Toucher pose / déplace le fantôme. On ne construit qu'avec le bouton.
+			# Un clic pose (ou déplace) l'aperçu. On ne construit qu'avec le bouton.
 			_move_ghost(cell)
-			_pinned = true
+			if mode == Mode.PLACE:
+				mode_changed.emit("Glissez l'aperçu ou cliquez ailleurs pour le déplacer, puis « Construire »")
 		Mode.LAND:
 			var ch := world.chunk_of(cell)
 			if world.can_buy_chunk(ch):
@@ -182,9 +182,8 @@ func _on_tap(world_pos: Vector2) -> void:
 				GameState.notify.emit("Parcelle non disponible : elle doit toucher votre terrain")
 
 
-func _on_hover(world_pos: Vector2) -> void:
-	if (mode == Mode.PLACE or mode == Mode.MOVE) and not _pinned:
-		_move_ghost(world.world_to_cell(world_pos))
+func _on_hover(_world_pos: Vector2) -> void:
+	pass # l'aperçu ne suit plus la souris : on le pose d'un clic
 
 
 func _on_grab_drag(world_pos: Vector2) -> void:
