@@ -3,7 +3,8 @@ extends RefCounted
 ## Sauvegarde / chargement du parc en JSON dans user:// .
 ## Les visiteurs ne sont pas sauvegardés : au chargement, le parc se remplit à nouveau.
 
-const PATH := "user://save.json"
+## Les tests utilisent un autre fichier pour ne jamais toucher à la vraie partie.
+static var PATH := "user://save.json"
 const VERSION := 3
 ## Les sauvegardes v1/v2 venaient d'une carte 40x40 (entrée en 20,39) :
 ## on décale tout pour l'aligner sur l'entrée de la nouvelle carte.

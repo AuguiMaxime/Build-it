@@ -5,6 +5,7 @@ extends Node
 
 
 func _ready() -> void:
+	SaveGame.PATH = "user://test_save.json" # ne touche pas à la vraie partie
 	SaveGame.delete()
 	GameState.reset()
 	Objectives.reset()

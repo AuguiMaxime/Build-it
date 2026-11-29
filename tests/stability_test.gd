@@ -2,6 +2,7 @@ extends Node
 ## Simule 20 jours d'un parc équipé, sans intervention, pour vérifier qu'il reste stable.
 ## godot --headless --path . res://tests/stability_test.tscn
 func _ready() -> void:
+	SaveGame.PATH = "user://test_save.json" # ne touche pas à la vraie partie
 	SaveGame.delete()
 	GameState.reset()
 	GameState.money = 30000

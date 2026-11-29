@@ -9,3 +9,6 @@ export_presets.cfg
 # OS
 .DS_Store
 Thumbs.db
+
+# Captures de la galerie de design
+gallery_out/
