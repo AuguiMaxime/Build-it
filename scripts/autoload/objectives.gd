@@ -22,39 +22,48 @@ func _ready() -> void:
 		_goal("Accueillir 20 visiteurs", 500,
 			func() -> bool: return GameState.visitors_total >= 20,
 			func() -> String: return "%d/20" % GameState.visitors_total),
-		_goal("Ouvrir un stand de nourriture et un de boissons", 400,
-			func() -> bool: return _has_relief("hunger_relief") and _has_relief("thirst_relief")),
-		_goal("Installer des toilettes et une poubelle", 400,
-			func() -> bool: return _count_id(&"toilets") >= 1 and _count_id(&"bin") >= 1),
+		_gauge_goal("food", 50, 400),
+		_gauge_goal("drink", 50, 400),
+		_gauge_goal("comfort", 50, 400),
 		_goal("Embaucher un agent d'entretien", 300,
 			func() -> bool: return world.staff_count(Staff.Role.CLEANER) >= 1),
-		_goal("Atteindre 40 de popularité", 1000,
-			func() -> bool: return GameState.popularity >= 40.0,
-			func() -> String: return "%d/40" % int(GameState.popularity)),
-		_goal("Avoir 3 attractions différentes", 1200,
-			func() -> bool: return _distinct_rides() >= 3,
-			func() -> String: return "%d/3" % _distinct_rides()),
+		_goal("Atteindre 2 étoiles", 1000,
+			func() -> bool: return GameState.stars() >= 2.0),
+		_gauge_goal("variety", 50, 1200),
+		_goal("Ouvrir une boutique", 600,
+			func() -> bool: return _count_category(BuildingData.Category.SHOP) >= 1),
+		_goal("Acheter une nouvelle parcelle de terrain", 800,
+			func() -> bool: return world.land_bought >= 1),
 		_goal("Embaucher un mécanicien", 500,
 			func() -> bool: return world.staff_count(Staff.Role.MECHANIC) >= 1),
 		_goal("Avoir 40 visiteurs en même temps", 1500,
 			func() -> bool: return GameState.visitors_in_park >= 40,
 			func() -> String: return "%d/40" % GameState.visitors_in_park),
-		_goal("Construire la grande roue", 2000,
-			func() -> bool: return _count_id(&"ferris_wheel") >= 1),
+		_gauge_goal("beauty", 60, 1500),
+		_goal("Améliorer un bâtiment au niveau 2", 1000,
+			func() -> bool: return world.buildings.any(func(b): return b.level >= 2)),
+		_goal("Obtenir 4 de note moyenne sur 30 avis", 2000,
+			func() -> bool: return GameState.review_count >= 30 and GameState.review_score() >= 4.0,
+			func() -> String: return "%.1f · %d avis" % [GameState.review_score(), GameState.review_count]),
+		_goal("Construire une attraction à sensations", 2000,
+			func() -> bool: return _count_category(BuildingData.Category.THRILL) >= 1),
 		_goal("Réaliser 1 500 $ de bénéfice en une journée", 2500,
 			func() -> bool: return GameState.net_yesterday() >= 1500,
 			func() -> String: return "hier : %d $" % GameState.net_yesterday()),
-		_goal("Atteindre 20 000 $", 3000,
-			func() -> bool: return GameState.money >= 20000,
-			func() -> String: return "%d/20 000 $" % GameState.money),
-		_goal("Atteindre 70 de popularité", 5000,
-			func() -> bool: return GameState.popularity >= 70.0,
-			func() -> String: return "%d/70" % int(GameState.popularity)),
-		_goal("Construire les montagnes russes", 5000,
-			func() -> bool: return _count_id(&"coaster") >= 1),
-		_goal("Parc légendaire : 120 visiteurs et 85 de popularité", 20000,
-			func() -> bool: return GameState.visitors_in_park >= 120 and GameState.popularity >= 85.0,
-			func() -> String: return "%d/120 · pop %d/85" % [GameState.visitors_in_park, int(GameState.popularity)]),
+		_goal("Atteindre 3 étoiles et demie", 3000,
+			func() -> bool: return GameState.stars() >= 3.5),
+		_goal("Posséder 10 parcelles de terrain", 4000,
+			func() -> bool: return world.owned_chunks.size() >= 10,
+			func() -> String: return "%d/10" % world.owned_chunks.size()),
+		_goal("Toutes les jauges au-dessus de 60", 5000,
+			func() -> bool: return _min_gauge() >= 60.0,
+			func() -> String: return "la plus basse : %d" % int(_min_gauge())),
+		_goal("Atteindre 50 000 $", 5000,
+			func() -> bool: return GameState.money >= 50000,
+			func() -> String: return UiTheme.money(GameState.money)),
+		_goal("Parc légendaire : 4 étoiles et demie et 150 visiteurs", 25000,
+			func() -> bool: return GameState.stars() >= 4.5 and GameState.visitors_in_park >= 150,
+			func() -> String: return "%d/150" % GameState.visitors_in_park),
 	]
 
 
@@ -100,6 +109,28 @@ func _process(delta: float) -> void:
 
 func _goal(text: String, reward: int, check: Callable, progress := Callable()) -> Dictionary:
 	return {"text": text, "reward": reward, "check": check, "progress": progress}
+
+
+func _gauge_goal(key: String, target: int, reward: int) -> Dictionary:
+	var label: String = ParkRatings.GAUGES[key].label
+	return _goal("Jauge %s à %d" % [label, target], reward,
+		func() -> bool: return GameState.rating(key) >= target,
+		func() -> String: return "%d/%d" % [int(GameState.rating(key)), target])
+
+
+func _min_gauge() -> float:
+	var m := 100.0
+	for k in ParkRatings.GAUGES:
+		m = minf(m, GameState.rating(k))
+	return m
+
+
+func _count_category(cat: BuildingData.Category) -> int:
+	var n := 0
+	for b in world.buildings:
+		if b.data.category == cat:
+			n += 1
+	return n
 
 
 func _count_kind(kind: BuildingData.Kind) -> int:

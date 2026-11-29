@@ -6,6 +6,7 @@ signal money_changed(value: int)
 signal stats_changed
 signal day_passed(day: int)
 signal notify(text: String)
+signal review_added(review: Dictionary)
 
 const START_MONEY := 6000
 const DAY_LENGTH := 60.0 ## secondes de jeu par journée
@@ -15,7 +16,6 @@ const MAX_FEE := 50
 ## Catégories de finances (clé -> libellé)
 const INCOME_LABELS := {
 	"entrees": "Entrées du parc",
-	"attractions": "Tickets d'attractions",
 	"boutiques": "Boutiques",
 	"objectifs": "Récompenses",
 	"reventes": "Reventes",
@@ -26,6 +26,8 @@ const EXPENSE_LABELS := {
 	"entretien": "Entretien",
 	"salaires": "Salaires",
 	"reparations": "Réparations",
+	"ameliorations": "Améliorations",
+	"terrain": "Terrains",
 }
 ## Plaintes des visiteurs (clé -> libellé)
 const COMPLAINT_LABELS := {
@@ -39,6 +41,7 @@ const COMPLAINT_LABELS := {
 	"ennui": "Il n'y a rien à faire",
 	"panne": "Mon attraction est en panne",
 	"entree": "L'entrée est trop chère",
+	"rien_achete": "Rien d'intéressant à acheter",
 }
 
 var money: int = START_MONEY
@@ -52,9 +55,10 @@ var visitors_total: int = 0
 ## Moyenne glissante du bonheur des visiteurs qui repartent (0..100)
 var avg_happiness: float = 50.0
 
-## Scores fournis par le monde
-var ride_score: float = 0.0
-var decor_score: float = 0.0
+## Jauges du parc, recalculées par le monde (voir ParkRatings)
+var ratings: Dictionary = {}
+var advice: Array = []
+var ride_appeal: float = 0.0
 var cleanliness: float = 100.0 ## 0..100
 
 var income_today: Dictionary = {}
@@ -63,13 +67,21 @@ var income_yesterday: Dictionary = {}
 var expense_yesterday: Dictionary = {}
 var complaints: Dictionary = {} ## clé -> nombre (jour en cours + veille, décroissant)
 
+## Avis des visiteurs, façon Google : les plus récents d'abord
+const MAX_REVIEWS := 40
+var reviews: Array = []
+var review_count: int = 0
+var review_sum: int = 0
+## Moyenne glissante des notes récentes (réagit aux changements du parc)
+var review_recent: float = 0.0
+
 var _day_timer: float = 0.0
 
 ## Champs persistés dans la sauvegarde.
 const SAVED_FIELDS := [
 	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
 	"income_today", "expense_today", "income_yesterday", "expense_yesterday",
-	"complaints", "_day_timer",
+	"complaints", "_day_timer", "reviews", "review_count", "review_sum", "review_recent",
 ]
 
 
@@ -81,14 +93,19 @@ func reset() -> void:
 	visitors_in_park = 0
 	visitors_total = 0
 	avg_happiness = 50.0
-	ride_score = 0.0
-	decor_score = 0.0
+	ratings = {}
+	advice = []
+	ride_appeal = 0.0
 	cleanliness = 100.0
 	income_today = {}
 	expense_today = {}
 	income_yesterday = {}
 	expense_yesterday = {}
 	complaints = {}
+	reviews = []
+	review_count = 0
+	review_sum = 0
+	review_recent = 0.0
 	_day_timer = 0.0
 	set_speed(1.0)
 
@@ -117,6 +134,9 @@ func from_dict(d: Dictionary) -> void:
 					for k in d[f]:
 						dict[k] = int(d[f][k])
 					set(f, dict)
+			TYPE_ARRAY:
+				if typeof(d[f]) == TYPE_ARRAY:
+					set(f, d[f])
 	money_changed.emit(money)
 	stats_changed.emit()
 
@@ -133,13 +153,23 @@ func _process(delta: float) -> void:
 
 
 func popularity_target() -> float:
-	var t := 0.45 * avg_happiness \
-		+ 0.30 * minf(100.0, ride_score) \
-		+ 0.10 * minf(100.0, decor_score) \
-		+ 0.15 * cleanliness
-	# Un prix d'entrée trop élevé abîme la réputation.
-	t -= maxf(0.0, entry_fee - 15) * 1.2
+	var t := ParkRatings.popularity_from(ratings)
+	# Un prix d'entrée au-dessus du "juste prix" abîme la réputation.
+	t -= maxf(0.0, entry_fee - fair_entry_fee()) * 1.5
 	return clampf(t, 0.0, 100.0)
+
+
+func fair_entry_fee() -> int:
+	return ParkRatings.fair_entry_fee(ratings)
+
+
+func rating(key: String) -> float:
+	return ratings.get(key, 0.0)
+
+
+## Note du parc en étoiles (0..5, par demi-étoiles)
+func stars() -> float:
+	return round(popularity / 10.0) / 2.0
 
 
 func day_progress() -> float:
@@ -158,9 +188,14 @@ func spend(amount: int, category := "construction") -> bool:
 	return true
 
 
-## Dépense forcée (entretien, salaires...) : peut passer en négatif.
+## Dépense automatique (entretien, salaires...). Pas de dette : on ne paie que
+## ce qu'on a, la caisse ne descend jamais sous 0.
 func charge(amount: int, category: String) -> void:
-	_add_expense(amount, category)
+	var paid := mini(amount, maxi(0, money))
+	if paid < amount:
+		notify.emit("Caisse vide : %s payé en partie" % EXPENSE_LABELS.get(category, category).to_lower())
+	if paid > 0:
+		_add_expense(paid, category)
 
 
 func earn(amount: int, category: String) -> void:
@@ -200,6 +235,29 @@ func top_complaints(n: int) -> Array:
 			arr.append([k, complaints[k]])
 	arr.sort_custom(func(a, b): return a[1] > b[1])
 	return arr.slice(0, n)
+
+
+func add_review(r: Dictionary) -> void:
+	reviews.push_front(r)
+	if reviews.size() > MAX_REVIEWS:
+		reviews.resize(MAX_REVIEWS)
+	review_count += 1
+	review_sum += int(r.stars)
+	review_recent = float(r.stars) if review_count == 1 else lerpf(review_recent, float(r.stars), 0.08)
+	review_added.emit(r)
+
+
+## Note moyenne affichée (récente, sur 5)
+func review_score() -> float:
+	return review_recent
+
+
+## Répartition des notes parmi les avis gardés : [nb 1★, ..., nb 5★]
+func review_distribution() -> Array:
+	var dist := [0, 0, 0, 0, 0]
+	for r in reviews:
+		dist[clampi(int(r.stars), 1, 5) - 1] += 1
+	return dist
 
 
 func set_speed(value: float) -> void:

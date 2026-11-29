@@ -40,9 +40,10 @@ func _ready() -> void:
 	else:
 		hud.show_dialog("Bienvenue dans Build-it !",
 			"Vous héritez d'un terrain et de %d $.\n\n" % GameState.money
-			+ "Tracez des chemins depuis l'entrée rouge, construisez des attractions, "
-			+ "nourrissez et désaltérez vos visiteurs, gardez le parc propre.\n\n"
-			+ "Suivez les objectifs en haut à gauche pour devenir un parc légendaire !")
+			+ "Tracez des chemins depuis l'entrée rouge et construisez des attractions : "
+			+ "elles attirent le public et le rendent heureux. Les boutiques et stands rapportent l'argent.\n\n"
+			+ "Ouvrez « Stats » pour voir ce qui manque à votre parc, achetez des terrains pour l'agrandir, "
+			+ "et suivez les objectifs pour devenir un parc légendaire !")
 
 
 func _notification(what: int) -> void:

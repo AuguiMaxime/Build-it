@@ -1,59 +1,119 @@
 class_name Hud
 extends CanvasLayer
-## Interface construite en code (facile à remplacer par une vraie scène UI plus tard).
-## Barre du haut (stats), objectif en cours, barre de construction par catégories,
-## panneaux latéraux (bâtiment, personnel, parc, menu) et boîte de dialogue.
+## Interface du jeu, construite en code avec UiTheme.
+## - Haut : compteurs (argent, visiteurs, étoiles, jour), vitesse, boutons Stats / Personnel / Menu
+## - Sous les compteurs : objectif en cours
+## - Bas : outils + onglets de catégories + cartes de construction
+## - Panneaux : bâtiment (droite), personnel, menu, tableau de bord (centre), dialogue
 
 signal save_requested
 signal new_game_requested
 
+const CATEGORY_ORDER := [
+	BuildingData.Category.FAMILY, BuildingData.Category.THRILL, BuildingData.Category.FOOD,
+	BuildingData.Category.DRINK, BuildingData.Category.SHOP, BuildingData.Category.SERVICE,
+	BuildingData.Category.DECOR,
+]
+
 var world: IsoWorld
 var controller: BuildController
 
-# Barre du haut
-var _top: PanelContainer
+var _root: Control
+
+# Haut
+var _top_left: HBoxContainer
+var _top_right: HBoxContainer
 var _money: Label
+var _money_delta: Label
 var _visitors: Label
-var _pop_bar: ProgressBar
-var _pop_label: Label
+var _stars: Label
+var _pop: Label
 var _day: Label
-var _fee: Label
+var _day_bar: ProgressBar
+var _speed_buttons: Dictionary = {} ## float -> Button
+var _objective_panel: PanelContainer
 var _objective: Label
 
-# Barre du bas
+# Bas
 var _bottom: PanelContainer
-var _items_row: HBoxContainer
-var _tab_buttons: Dictionary = {} ## Kind -> Button
-var _build_buttons: Dictionary = {} ## BuildingData -> Button
-var _kind: BuildingData.Kind = BuildingData.Kind.RIDE
+var _cards_scroll: ScrollContainer
+var _tab_buttons: Dictionary = {} ## Category -> Button
+var _tool_buttons: Dictionary = {} ## "path"/"bulldoze" -> Button
+var _cards: Dictionary = {} ## BuildingData -> {button, price, lock}
+var _category: BuildingData.Category = BuildingData.Category.FAMILY
+var _hint_panel: PanelContainer
+var _hint: Label
+var _confirm_row: HBoxContainer
+var _confirm_btn: Button
+var _cancel_btn: Button
+var _undo_btn: Button
+var _undo_available := false
+var _ghost_shown := false
+var _detail_panel: PanelContainer
+var _detail_icon: Label
+var _detail_title: Label
+var _detail_body: Label
+var _detail_stats: Label
 
-# Panneaux latéraux (un seul ouvert à la fois)
-var _panels: Array[PanelContainer] = []
+# Panneaux
+var _panels: Array[Control] = []
 var _menu: PanelContainer
 var _new_game_btn: Button
 var _confirm_new := false
 
 var _info: PanelContainer
+var _info_header: PanelContainer
+var _info_icon: Label
 var _info_title: Label
-var _info_body: Label
+var _info_cat: Label
+var _info_body: VBoxContainer
 var _info_price_row: HBoxContainer
 var _info_price: Label
+var _info_price_hint: Label
+var _info_cond_row: HBoxContainer
+var _info_cond_bar: ProgressBar
+var _info_cond_fill: StyleBoxFlat
 var _info_repair: Button
+var _info_upgrade: Button
+var _info_move: Button
 var _info_destroy: Button
 var _confirm_destroy := false
 var _selected: Building
 
 var _staff_panel: PanelContainer
-var _staff_labels: Dictionary = {} ## Role -> Label
+var _staff_counts: Dictionary = {} ## Role -> Label
 
-var _park_panel: PanelContainer
-var _park_body: Label
+var _dash: Control ## fond assombri + panneau central
+var _dash_tabs: Dictionary = {} ## nom -> Button
+var _dash_pages: Dictionary = {} ## nom -> Control
+var _dash_stars: Label
+var _dash_pop: Label
+var _gauge_rows: Dictionary = {} ## clé -> {bar, fill, value, icon}
+var _advice_box: VBoxContainer
+var _fee_label: Label
+var _fee_hint: Label
+var _fin_grid: GridContainer
+var _complaints_box: VBoxContainer
+var _review_score: Label
+var _review_stars: Label
+var _review_count: Label
+var _review_bars: Array[ProgressBar] = []
+var _reviews_list: VBoxContainer
+var _reviews_dirty := true
+
+# Bulle d'avis qui apparaît de temps en temps
+var _popup: PanelContainer
+var _popup_name: Label
+var _popup_stars: Label
+var _popup_text: Label
+var _popup_time := 0.0
+var _last_popup_ms := -100000
 
 # Dialogue + messages
-var _dialog: PanelContainer
+var _dialog: Control
 var _dialog_title: Label
 var _dialog_body: Label
-var _hint: Label
+var _toast_panel: PanelContainer
 var _toast: Label
 var _toast_time := 0.0
 var _refresh := 0.0
@@ -66,17 +126,20 @@ func setup(w: IsoWorld, c: BuildController) -> void:
 	_build_ui()
 	controller.mode_changed.connect(_on_mode_changed)
 	controller.building_selected.connect(show_building)
+	controller.ghost_changed.connect(_on_ghost_changed)
+	controller.undo_changed.connect(_on_undo_changed)
 	GameState.notify.connect(_show_toast)
-	_select_kind(BuildingData.Kind.RIDE)
+	GameState.review_added.connect(_on_review_added)
+	_select_category(BuildingData.Category.FAMILY)
 	_update_stats()
 
 
 ## Utilisé par la caméra pour ignorer les touchers sur l'interface.
 func is_over_ui(screen_pos: Vector2) -> bool:
-	var blocking: Array[Control] = [_top, _bottom, _dialog]
+	var blocking: Array[Control] = [_top_left, _top_right, _bottom, _dialog, _confirm_row, _popup]
 	blocking.append_array(_panels)
 	for p in blocking:
-		if p and p.visible and p.get_global_rect().has_point(screen_pos):
+		if p and p.is_visible_in_tree() and p.get_global_rect().has_point(screen_pos):
 			return true
 	return false
 
@@ -108,255 +171,713 @@ func _process(_delta: float) -> void:
 		_update_stats()
 	if _toast_time > 0.0:
 		_toast_time -= real
-		_toast.modulate.a = clampf(_toast_time, 0.0, 1.0)
+		_toast_panel.modulate.a = clampf(_toast_time * 2.0, 0.0, 1.0)
+		_toast_panel.visible = _toast_time > 0.0
+	if _popup_time > 0.0:
+		_popup_time -= real
+		_popup.modulate.a = clampf(_popup_time * 2.0, 0.0, 1.0)
+		_popup.visible = _popup_time > 0.0
 
 
-# --- Construction de l'interface -----------------------------------------------------
+# =====================================================================================
+# Construction de l'interface
+# =====================================================================================
 
 func _build_ui() -> void:
-	var theme := Theme.new()
-	theme.default_font_size = 20
+	_root = Control.new()
+	_root.theme = UiTheme.theme()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
 
-	var root := Control.new()
-	root.theme = theme
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(root)
-
-	_build_top_bar(root)
-	_build_bottom_bar(root)
-	_build_menu(root)
-	_build_info_panel(root)
-	_build_staff_panel(root)
-	_build_park_panel(root)
-	_build_dialog(root)
-
-	# Aide contextuelle + notifications
-	_hint = _floating_label(root, Control.PRESET_CENTER_BOTTOM, Color.WHITE)
-	_hint.position.y -= 175
-	_hint.visible = false
-	_toast = _floating_label(root, Control.PRESET_CENTER_TOP, Color("ffeaa7"))
-	_toast.position.y += 100
+	_build_top()
+	_build_bottom()
+	_build_info_panel()
+	_build_staff_panel()
+	_build_menu()
+	_build_dashboard()
+	_build_dialog()
+	_build_toast()
+	_build_review_popup()
 
 
-func _build_top_bar(root: Control) -> void:
-	_top = PanelContainer.new()
-	_top.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	root.add_child(_top)
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 16)
-	_top.add_child(top_row)
+func _build_top() -> void:
+	# --- Compteurs à gauche
+	_top_left = HBoxContainer.new()
+	_top_left.position = Vector2(10, 8)
+	_top_left.add_theme_constant_override("separation", 8)
+	_root.add_child(_top_left)
 
-	_money = _label(top_row)
-	_visitors = _label(top_row)
-	var pop_box := HBoxContainer.new()
-	top_row.add_child(pop_box)
-	_pop_label = _label(pop_box)
-	_pop_bar = ProgressBar.new()
-	_pop_bar.custom_minimum_size = Vector2(100, 18)
-	_pop_bar.show_percentage = false
-	_pop_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color("fdcb6e")
-	_pop_bar.add_theme_stylebox_override("fill", fill)
-	pop_box.add_child(_pop_bar)
-	_day = _label(top_row)
+	var money_pill := _pill_with_icon(_top_left, UiTheme.I_MONEY, UiTheme.MONEY)
+	_money = UiTheme.label("", 20, UiTheme.TEXT, true)
+	money_pill.add_child(_money)
+	_money_delta = UiTheme.label("", 14, UiTheme.MUTED)
+	money_pill.add_child(_money_delta)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(spacer)
+	var vis_pill := _pill_with_icon(_top_left, UiTheme.I_PEOPLE, Color("74b9ff"))
+	_visitors = UiTheme.label("", 20, UiTheme.TEXT, true)
+	vis_pill.add_child(_visitors)
 
-	_label(top_row).text = "Entrée"
-	_button(top_row, "−", func() -> void: GameState.change_fee(-1))
-	_fee = _label(top_row)
-	_button(top_row, "+", func() -> void: GameState.change_fee(1))
+	var star_pill := _pill_with_icon(_top_left, "", UiTheme.ACCENT)
+	_stars = UiTheme.icon("", 20, UiTheme.ACCENT)
+	star_pill.add_child(_stars)
+	_pop = UiTheme.label("", 14, UiTheme.MUTED)
+	star_pill.add_child(_pop)
 
-	for s in [[0.0, "II"], [1.0, "x1"], [2.0, "x2"], [4.0, "x4"]]:
+	var day_pill := _pill_with_icon(_top_left, UiTheme.I_SUN, Color("feca57"))
+	var day_col := VBoxContainer.new()
+	day_col.add_theme_constant_override("separation", 0)
+	day_pill.add_child(day_col)
+	_day = UiTheme.label("", 17, UiTheme.TEXT, true)
+	day_col.add_child(_day)
+	_day_bar = ProgressBar.new()
+	_day_bar.show_percentage = false
+	_day_bar.custom_minimum_size = Vector2(64, 5)
+	_day_bar.max_value = 1.0
+	_day_bar.add_theme_stylebox_override("background", UiTheme.box(Color(0, 0, 0, 0.4), 3))
+	_day_bar.add_theme_stylebox_override("fill", UiTheme.box(Color("feca57"), 3))
+	day_col.add_child(_day_bar)
+
+	# --- Boutons à droite
+	_top_right = HBoxContainer.new()
+	_top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_top_right.position = Vector2(-10, 8)
+	_top_right.add_theme_constant_override("separation", 6)
+	_root.add_child(_top_right)
+
+	var speeds := HBoxContainer.new()
+	speeds.add_theme_constant_override("separation", 2)
+	_top_right.add_child(speeds)
+	for s in [[0.0, UiTheme.I_PAUSE, ""], [1.0, UiTheme.I_PLAY, ""], [2.0, UiTheme.I_FAST, ""], [4.0, UiTheme.I_FAST, "4"]]:
 		var spd: float = s[0]
-		_button(top_row, s[1], func() -> void: GameState.set_speed(spd))
-	_button(top_row, "Menu", func() -> void: _toggle_panel(_menu))
+		var b := UiTheme.icon_button(s[1], s[2], 22)
+		b.custom_minimum_size = Vector2(46 if s[2] == "" else 62, 46)
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: GameState.set_speed(spd))
+		speeds.add_child(b)
+		_speed_buttons[spd] = b
 
-	# Objectif en cours, juste sous la barre
-	var obj_panel := PanelContainer.new()
-	obj_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	obj_panel.position = Vector2(0, 52)
-	obj_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0, 0, 0, 0.45)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	sb.corner_radius_bottom_right = 8
-	obj_panel.add_theme_stylebox_override("panel", sb)
-	root.add_child(obj_panel)
-	_objective = Label.new()
-	_objective.add_theme_font_size_override("font_size", 16)
-	_objective.add_theme_color_override("font_color", Color("ffeaa7"))
-	obj_panel.add_child(_objective)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 6
+	_top_right.add_child(gap)
+	var stats_btn := UiTheme.icon_button(UiTheme.I_STATS, "Stats", 24)
+	stats_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.ACCENT, 12, UiTheme.ACCENT_DARK, 2))
+	stats_btn.pressed.connect(func() -> void: _toggle_panel(_dash))
+	_set_button_content_color(stats_btn, UiTheme.BG)
+	_top_right.add_child(stats_btn)
+	var staff_btn := UiTheme.icon_button(UiTheme.I_STAFF, "", 24)
+	staff_btn.pressed.connect(func() -> void: _toggle_panel(_staff_panel))
+	_top_right.add_child(staff_btn)
+	var menu_btn := UiTheme.icon_button(UiTheme.I_MENU, "", 24)
+	menu_btn.pressed.connect(func() -> void: _toggle_panel(_menu))
+	_top_right.add_child(menu_btn)
+
+	# --- Objectif
+	_objective_panel = PanelContainer.new()
+	_objective_panel.position = Vector2(10, 66)
+	_objective_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := UiTheme.box(Color(0, 0, 0, 0.55), 12, Color(UiTheme.ACCENT, 0.5), 1)
+	_objective_panel.add_theme_stylebox_override("panel", sb)
+	_root.add_child(_objective_panel)
+	var obj_row := HBoxContainer.new()
+	obj_row.add_theme_constant_override("separation", 8)
+	_objective_panel.add_child(obj_row)
+	obj_row.add_child(UiTheme.icon(UiTheme.I_TROPHY, 20, UiTheme.ACCENT))
+	_objective = UiTheme.label("", 15, Color("ffeaa7"))
+	obj_row.add_child(_objective)
 
 
-func _build_bottom_bar(root: Control) -> void:
+func _pill_with_icon(parent: Node, code: String, color: Color) -> HBoxContainer:
+	var p := UiTheme.pill()
+	p.custom_minimum_size.y = 46
+	parent.add_child(p)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	p.add_child(row)
+	if code != "":
+		row.add_child(UiTheme.icon(code, 22, color))
+	return row
+
+
+func _build_bottom() -> void:
 	_bottom = PanelContainer.new()
 	_bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	root.add_child(_bottom)
+	var sb := UiTheme.box(Color(UiTheme.BG, 0.94), 0, UiTheme.BORDER, 0, 12)
+	sb.corner_radius_top_left = 20
+	sb.corner_radius_top_right = 20
+	sb.border_width_top = 2
+	sb.border_color = UiTheme.BORDER
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	_bottom.add_theme_stylebox_override("panel", sb)
+	_root.add_child(_bottom)
 	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
 	_bottom.add_child(col)
 
+	# Ligne 1 : outils + onglets
+	var tabs_scroll := ScrollContainer.new()
+	tabs_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	tabs_scroll.custom_minimum_size.y = 42
+	col.add_child(tabs_scroll)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
-	col.add_child(tabs)
-	_small_button(tabs, "Annuler", controller.cancel)
-	_small_button(tabs, "Chemin %d $" % Catalog.PATH_COST, controller.select_path)
-	_small_button(tabs, "Détruire", controller.select_bulldoze)
+	tabs_scroll.add_child(tabs)
+
+	var path_btn := _tab_button(tabs, UiTheme.I_PATH, "Chemin", Color("d6c4a0"))
+	path_btn.pressed.connect(func() -> void: _toggle_tool("path"))
+	_tool_buttons["path"] = path_btn
+	var bull_btn := _tab_button(tabs, UiTheme.I_BULLDOZER, "Détruire", UiTheme.BAD)
+	bull_btn.pressed.connect(func() -> void: _toggle_tool("bulldoze"))
+	_tool_buttons["bulldoze"] = bull_btn
+	var land_btn := _tab_button(tabs, "\ue564", "Terrain", Color("badc58"))
+	land_btn.pressed.connect(func() -> void: _toggle_tool("land"))
+	_tool_buttons["land"] = land_btn
 	var sep := VSeparator.new()
 	tabs.add_child(sep)
-	for kind in BuildingData.KIND_LABELS:
-		var k: BuildingData.Kind = kind
-		var b := _small_button(tabs, BuildingData.KIND_LABELS[k], func() -> void: _select_kind(k))
-		b.toggle_mode = true
-		_tab_buttons[k] = b
-	var sep2 := Control.new()
-	sep2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.add_child(sep2)
-	_small_button(tabs, "Personnel", func() -> void: _toggle_panel(_staff_panel))
-	_small_button(tabs, "Parc", func() -> void: _toggle_panel(_park_panel))
+	for cat in CATEGORY_ORDER:
+		var c: BuildingData.Category = cat
+		var info: Dictionary = BuildingData.CATEGORY_INFO[c]
+		var b := _tab_button(tabs, info.icon, info.label, info.color)
+		b.pressed.connect(func() -> void: _select_category(c, true))
+		_tab_buttons[c] = b
 
-	var scroll := ScrollContainer.new()
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(0, 80)
-	col.add_child(scroll)
-	_items_row = HBoxContainer.new()
-	_items_row.add_theme_constant_override("separation", 8)
-	scroll.add_child(_items_row)
+	# Ligne 2 : cartes des bâtiments
+	_cards_scroll = ScrollContainer.new()
+	_cards_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_cards_scroll.custom_minimum_size.y = 96
+	col.add_child(_cards_scroll)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_cards_scroll.add_child(row)
 	for d in Catalog.all():
-		var data: BuildingData = d
-		var b := _tool_button(_items_row, "", func() -> void: controller.select_building(data))
-		_build_buttons[data] = b
+		_cards[d] = _make_card(row, d)
+
+	# Aide contextuelle + bouton Construire, au-dessus de la barre
+	_hint_panel = PanelContainer.new()
+	_hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_hint_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint_panel.position.y = -168
+	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.add_theme_stylebox_override("panel", UiTheme.box(Color(0, 0, 0, 0.6), 18))
+	_hint_panel.visible = false
+	_root.add_child(_hint_panel)
+	_hint = UiTheme.label("", 16, UiTheme.TEXT)
+	_hint_panel.add_child(_hint)
+
+	_confirm_row = HBoxContainer.new()
+	_confirm_row.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_confirm_row.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_confirm_row.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_confirm_row.position.y = -214
+	_confirm_row.add_theme_constant_override("separation", 10)
+	_confirm_row.visible = false
+	_root.add_child(_confirm_row)
+	_confirm_btn = UiTheme.icon_button(UiTheme.I_CHECK, "Construire", 26)
+	_confirm_btn.custom_minimum_size.y = 52
+	_confirm_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.GOOD, 14, UiTheme.GOOD.darkened(0.3), 2, 6))
+	_confirm_btn.add_theme_stylebox_override("hover", UiTheme.box(UiTheme.GOOD.lightened(0.1), 14, UiTheme.TEXT, 2, 6))
+	_confirm_btn.pressed.connect(controller.confirm)
+	_confirm_row.add_child(_confirm_btn)
+	_cancel_btn = UiTheme.icon_button(UiTheme.I_CLOSE, "", 26)
+	_cancel_btn.custom_minimum_size = Vector2(52, 52)
+	_cancel_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.BAD, 14, UiTheme.BAD.darkened(0.3), 2, 6))
+	_cancel_btn.pressed.connect(controller.cancel)
+	_confirm_row.add_child(_cancel_btn)
+	_undo_btn = UiTheme.icon_button("\ue166", "Annuler la construction", 22)
+	_undo_btn.custom_minimum_size.y = 52
+	_undo_btn.pressed.connect(controller.undo)
+	_undo_btn.visible = false
+	_confirm_row.add_child(_undo_btn)
+
+	# Fiche du bâtiment (survol d'une carte ou bâtiment en cours de placement)
+	_detail_panel = PanelContainer.new()
+	_detail_panel.position = Vector2(10, 300)
+	_detail_panel.custom_minimum_size.x = 300
+	_detail_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_detail_panel.visible = false
+	_root.add_child(_detail_panel)
+	var dbox := VBoxContainer.new()
+	dbox.add_theme_constant_override("separation", 4)
+	_detail_panel.add_child(_margin(dbox, 4))
+	var dhead := HBoxContainer.new()
+	dhead.add_theme_constant_override("separation", 8)
+	dbox.add_child(dhead)
+	_detail_icon = UiTheme.icon("", 30)
+	dhead.add_child(_detail_icon)
+	_detail_title = UiTheme.label("", 19, UiTheme.TEXT, true)
+	dhead.add_child(_detail_title)
+	_detail_body = _wrap_label("", 14, UiTheme.MUTED)
+	_detail_body.custom_minimum_size.x = 280
+	dbox.add_child(_detail_body)
+	_detail_stats = UiTheme.label("", 14, UiTheme.TEXT)
+	dbox.add_child(_detail_stats)
 
 
-func _select_kind(kind: BuildingData.Kind) -> void:
-	_kind = kind
-	for k in _tab_buttons:
-		_tab_buttons[k].button_pressed = k == kind
-	for data: BuildingData in _build_buttons:
-		_build_buttons[data].visible = data.kind == kind
+func _tab_button(parent: Node, code: String, text: String, color: Color) -> Button:
+	var b := UiTheme.icon_button(code, text, 20)
+	b.custom_minimum_size.y = 40
+	b.toggle_mode = true
+	b.set_meta("color", color)
+	# L'icône prend la couleur de la catégorie
+	var row: HBoxContainer = b.get_child(0)
+	(row.get_child(0) as Label).add_theme_color_override("font_color", color)
+	parent.add_child(b)
+	return b
 
 
-func _build_menu(root: Control) -> void:
+func _make_card(parent: Node, d: BuildingData) -> Dictionary:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(158, 92)
+	b.pressed.connect(func() -> void:
+		if GameState.popularity < d.unlock_popularity:
+			GameState.notify.emit("Débloqué à %d de popularité" % int(d.unlock_popularity))
+			return
+		controller.select_building(d))
+	b.mouse_entered.connect(func() -> void: _show_detail(d))
+	b.mouse_exited.connect(func() -> void: _show_detail(controller.selected_data()))
+	parent.add_child(b)
+
+	var col := VBoxContainer.new()
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	col.offset_left = 10
+	col.offset_right = -8
+	col.offset_top = 6
+	col.offset_bottom = -6
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 2)
+	b.add_child(col)
+
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_theme_constant_override("separation", 6)
+	col.add_child(head)
+	var ic := UiTheme.icon(d.icon, 26, d.category_color())
+	head.add_child(ic)
+	var name_l := UiTheme.label(d.display_name, 14, UiTheme.TEXT, true)
+	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_l.custom_minimum_size.x = 100
+	head.add_child(name_l)
+
+	var eff := UiTheme.label(d.effect_text(), 12, UiTheme.MUTED)
+	col.add_child(eff)
+	var foot := HBoxContainer.new()
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(foot)
+	var lock := UiTheme.icon(UiTheme.I_LOCK, 16, UiTheme.MUTED)
+	foot.add_child(lock)
+	var price := UiTheme.label("", 15, UiTheme.ACCENT, true)
+	foot.add_child(price)
+	return {"button": b, "price": price, "lock": lock, "icon": ic}
+
+
+func _build_info_panel() -> void:
 	var box := VBoxContainer.new()
-	_menu = _side_panel(root, box, Control.PRESET_TOP_RIGHT)
-	_menu.position.y = 60
-	_tool_button(box, "Sauvegarder", func() -> void:
-		save_requested.emit()
-		_open_panel(null))
-	_new_game_btn = _tool_button(box, "Nouvelle partie", _on_new_game_pressed)
-	_tool_button(box, "Fermer", func() -> void: _open_panel(null))
+	_info = _side_panel(box, Control.PRESET_TOP_RIGHT, 330)
+	_info.position.y = 66
 
+	_info_header = PanelContainer.new()
+	box.add_child(_info_header)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	_info_header.add_child(head)
+	_info_icon = UiTheme.icon("", 34, UiTheme.BG)
+	head.add_child(_info_icon)
+	var tcol := VBoxContainer.new()
+	tcol.add_theme_constant_override("separation", -2)
+	head.add_child(tcol)
+	_info_title = UiTheme.label("", 21, UiTheme.BG, true)
+	tcol.add_child(_info_title)
+	_info_cat = UiTheme.label("", 13, Color(UiTheme.BG, 0.75))
+	tcol.add_child(_info_cat)
 
-func _build_info_panel(root: Control) -> void:
-	var box := VBoxContainer.new()
-	_info = _side_panel(root, box)
-	_info_title = _title(box)
-	_info_body = Label.new()
-	_info_body.add_theme_font_size_override("font_size", 17)
+	_info_body = VBoxContainer.new()
+	_info_body.add_theme_constant_override("separation", 3)
 	box.add_child(_info_body)
 
-	_info_price_row = HBoxContainer.new()
-	box.add_child(_info_price_row)
-	_label(_info_price_row).text = "Prix"
-	_button(_info_price_row, "−", func() -> void: _change_price(-1))
-	_info_price = _label(_info_price_row)
-	_info_price.custom_minimum_size.x = 60
-	_info_price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_button(_info_price_row, "+", func() -> void: _change_price(1))
+	_info_cond_row = HBoxContainer.new()
+	box.add_child(_info_cond_row)
+	_info_cond_row.add_child(UiTheme.icon(UiTheme.I_BUILD, 18, UiTheme.MUTED))
+	_info_cond_row.add_child(UiTheme.label("État", 15, UiTheme.MUTED))
+	_info_cond_bar = ProgressBar.new()
+	_info_cond_bar.show_percentage = false
+	_info_cond_bar.custom_minimum_size = Vector2(0, 12)
+	_info_cond_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_info_cond_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_info_cond_fill = UiTheme.box(UiTheme.GOOD, 6)
+	_info_cond_bar.add_theme_stylebox_override("fill", _info_cond_fill)
+	_info_cond_row.add_child(_info_cond_bar)
 
-	_info_repair = _button(box, "Réparer", _on_repair_pressed)
+	_info_price_row = HBoxContainer.new()
+	_info_price_row.add_theme_constant_override("separation", 6)
+	box.add_child(_info_price_row)
+	_info_price_row.add_child(UiTheme.icon(UiTheme.I_TICKET, 20, UiTheme.ACCENT))
+	_info_price_row.add_child(UiTheme.label("Prix", 16, UiTheme.MUTED))
+	_small_icon_btn(_info_price_row, UiTheme.I_REMOVE, func() -> void: _change_price(-1))
+	_info_price = UiTheme.label("", 19, UiTheme.TEXT, true)
+	_info_price.custom_minimum_size.x = 54
+	_info_price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_info_price_row.add_child(_info_price)
+	_small_icon_btn(_info_price_row, UiTheme.I_ADD, func() -> void: _change_price(1))
+	_info_price_hint = UiTheme.label("", 13, UiTheme.MUTED)
+	_info_price_row.add_child(_info_price_hint)
+
+	_info_repair = UiTheme.icon_button(UiTheme.I_BUILD, "Réparer", 20)
+	_info_repair.pressed.connect(_on_repair_pressed)
+	box.add_child(_info_repair)
+	_info_upgrade = UiTheme.icon_button("\uf0fb", "Améliorer", 20)
+	_info_upgrade.add_theme_stylebox_override("normal", UiTheme.box(Color("6c5ce7"), 12, Color("a29bfe"), 2))
+	_info_upgrade.pressed.connect(_on_upgrade_pressed)
+	box.add_child(_info_upgrade)
 	var actions := HBoxContainer.new()
 	box.add_child(actions)
-	_info_destroy = _button(actions, "Démolir", _on_destroy_pressed)
+	_info_move = UiTheme.icon_button("\ue89f", "Déplacer", 20)
+	_info_move.pressed.connect(func() -> void:
+		var b := _selected
+		show_building(null)
+		if is_instance_valid(b):
+			controller.start_move(b))
+	actions.add_child(_info_move)
+	_info_destroy = UiTheme.icon_button(UiTheme.I_BULLDOZER, "Démolir", 20)
 	_info_destroy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var close := _button(actions, "Fermer", func() -> void: show_building(null))
-	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_info_destroy.pressed.connect(_on_destroy_pressed)
+	actions.add_child(_info_destroy)
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "", 22)
+	close.pressed.connect(func() -> void: show_building(null))
+	actions.add_child(close)
 
 
-func _build_staff_panel(root: Control) -> void:
+func _build_staff_panel() -> void:
 	var box := VBoxContainer.new()
-	_staff_panel = _side_panel(root, box)
-	_title(box).text = "Personnel"
-	var help := Label.new()
-	help.add_theme_font_size_override("font_size", 15)
-	help.text = "Salaires payés chaque jour.\nAgents : ramassent les déchets.\nMécaniciens : réparent et entretiennent."
-	box.add_child(help)
+	_staff_panel = _side_panel(box, Control.PRESET_CENTER_RIGHT, 340)
+	_panel_title(box, UiTheme.I_STAFF, "Personnel")
+	box.add_child(_wrap_label("Le personnel circule sur les allées. Salaires payés chaque jour.", 14, UiTheme.MUTED))
 	for role in [Staff.Role.CLEANER, Staff.Role.MECHANIC]:
 		var r: Staff.Role = role
 		var info: Dictionary = Catalog.STAFF[Staff.role_key(r)]
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12))
+		box.add_child(card)
 		var row := HBoxContainer.new()
-		box.add_child(row)
-		var l := _label(row)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.add_theme_font_size_override("font_size", 17)
-		_staff_labels[r] = l
-		_button(row, "−", func() -> void: world.fire(r))
-		_button(row, "+", func() -> void:
+		row.add_theme_constant_override("separation", 8)
+		card.add_child(row)
+		row.add_child(UiTheme.icon(info.icon, 30, Color("0984e3") if r == Staff.Role.CLEANER else Color("ff7675")))
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(col)
+		col.add_child(UiTheme.label(info.name, 16, UiTheme.TEXT, true))
+		col.add_child(UiTheme.label("%d $ / jour" % info.salary, 13, UiTheme.MUTED))
+		_small_icon_btn(row, UiTheme.I_REMOVE, func() -> void: world.fire(r))
+		var count := UiTheme.label("0", 20, UiTheme.TEXT, true)
+		count.custom_minimum_size.x = 28
+		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.add_child(count)
+		_staff_counts[r] = count
+		_small_icon_btn(row, UiTheme.I_ADD, func() -> void:
 			world.hire(r)
-			GameState.notify.emit("%s embauché (%d $/jour)" % [info.name, info.salary]))
-	_button(box, "Fermer", func() -> void: _open_panel(null))
+			GameState.notify.emit("%s embauché" % info.name))
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "Fermer", 20)
+	close.pressed.connect(func() -> void: _open_panel(null))
+	box.add_child(close)
 
 
-func _build_park_panel(root: Control) -> void:
+func _build_menu() -> void:
 	var box := VBoxContainer.new()
-	_park_panel = _side_panel(root, box)
-	_title(box).text = "Votre parc"
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(340, 330)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	box.add_child(scroll)
-	_park_body = Label.new()
-	_park_body.add_theme_font_size_override("font_size", 16)
-	scroll.add_child(_park_body)
-	_button(box, "Fermer", func() -> void: _open_panel(null))
+	_menu = _side_panel(box, Control.PRESET_TOP_RIGHT, 260)
+	_menu.position.y = 66
+	_panel_title(box, UiTheme.I_MENU, "Menu")
+	var save := UiTheme.icon_button("", "Sauvegarder", 20)
+	save.pressed.connect(func() -> void:
+		save_requested.emit()
+		_open_panel(null))
+	box.add_child(save)
+	_new_game_btn = UiTheme.icon_button("", "Nouvelle partie", 20)
+	_new_game_btn.pressed.connect(_on_new_game_pressed)
+	box.add_child(_new_game_btn)
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "Fermer", 20)
+	close.pressed.connect(func() -> void: _open_panel(null))
+	box.add_child(close)
 
 
-func _build_dialog(root: Control) -> void:
-	_dialog = PanelContainer.new()
-	_dialog.set_anchors_preset(Control.PRESET_CENTER)
-	_dialog.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_dialog.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_dialog.custom_minimum_size = Vector2(440, 0)
+func _build_dashboard() -> void:
+	# Fond assombri qui bloque le jeu
+	_dash = ColorRect.new()
+	(_dash as ColorRect).color = Color(0, 0, 0, 0.55)
+	_dash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dash.visible = false
+	_dash.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			_open_panel(null))
+	_root.add_child(_dash)
+	_panels.append(_dash)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	panel.offset_left = 40
+	panel.offset_right = -40
+	panel.offset_top = 24
+	panel.offset_bottom = -24
+	_dash.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	panel.add_child(_margin(col, 10))
+
+	# En-tête : titre, note, onglets, fermer
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	col.add_child(head)
+	head.add_child(UiTheme.icon(UiTheme.I_STATS, 30, UiTheme.ACCENT))
+	head.add_child(UiTheme.label("Tableau de bord", 24, UiTheme.TEXT, true))
+	_dash_stars = UiTheme.icon("", 26, UiTheme.ACCENT)
+	head.add_child(_dash_stars)
+	_dash_pop = UiTheme.label("", 15, UiTheme.MUTED)
+	head.add_child(_dash_pop)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(spacer)
+	for t in [["gauges", "", "Jauges"], ["finances", UiTheme.I_MONEY, "Finances"], ["reviews", "", "Avis"]]:
+		var page: String = t[0]
+		var b := UiTheme.icon_button(t[1], t[2], 20)
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: _show_dash_page(page))
+		head.add_child(b)
+		_dash_tabs[page] = b
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "", 24)
+	close.pressed.connect(func() -> void: _open_panel(null))
+	head.add_child(close)
+
+	var pages := Control.new()
+	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(pages)
+
+	# --- Page Jauges
+	var gp := HBoxContainer.new()
+	gp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gp.add_theme_constant_override("separation", 18)
+	pages.add_child(gp)
+	_dash_pages["gauges"] = gp
+	var gscroll := ScrollContainer.new()
+	gscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gscroll.size_flags_stretch_ratio = 1.3
+	gscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	gp.add_child(gscroll)
+	var glist := VBoxContainer.new()
+	glist.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	glist.add_theme_constant_override("separation", 6)
+	gscroll.add_child(glist)
+	for key in ParkRatings.GAUGES:
+		_gauge_rows[key] = _make_gauge_row(glist, key)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 8)
+	gp.add_child(right)
+	var todo_head := HBoxContainer.new()
+	right.add_child(todo_head)
+	todo_head.add_child(UiTheme.icon(UiTheme.I_IDEA, 22, UiTheme.ACCENT))
+	todo_head.add_child(UiTheme.label("Ce qui manque à votre parc", 18, UiTheme.TEXT, true))
+	var ascroll := ScrollContainer.new()
+	ascroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ascroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right.add_child(ascroll)
+	_advice_box = VBoxContainer.new()
+	_advice_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_advice_box.add_theme_constant_override("separation", 6)
+	ascroll.add_child(_advice_box)
+
+	# Prix d'entrée
+	var fee_card := PanelContainer.new()
+	fee_card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12))
+	right.add_child(fee_card)
+	var fee_row := HBoxContainer.new()
+	fee_row.add_theme_constant_override("separation", 6)
+	fee_card.add_child(fee_row)
+	fee_row.add_child(UiTheme.icon(UiTheme.I_TICKET, 22, UiTheme.ACCENT))
+	var fee_col := VBoxContainer.new()
+	fee_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fee_row.add_child(fee_col)
+	fee_col.add_child(UiTheme.label("Entrée du parc", 15, UiTheme.TEXT, true))
+	_fee_hint = UiTheme.label("", 12, UiTheme.MUTED)
+	fee_col.add_child(_fee_hint)
+	_small_icon_btn(fee_row, UiTheme.I_REMOVE, func() -> void: GameState.change_fee(-1))
+	_fee_label = UiTheme.label("", 20, UiTheme.TEXT, true)
+	_fee_label.custom_minimum_size.x = 50
+	_fee_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fee_row.add_child(_fee_label)
+	_small_icon_btn(fee_row, UiTheme.I_ADD, func() -> void: GameState.change_fee(1))
+
+	# --- Page Finances
+	var fscroll := ScrollContainer.new()
+	fscroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pages.add_child(fscroll)
+	_dash_pages["finances"] = fscroll
+	_fin_grid = GridContainer.new()
+	_fin_grid.columns = 3
+	_fin_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fin_grid.add_theme_constant_override("h_separation", 40)
+	_fin_grid.add_theme_constant_override("v_separation", 6)
+	fscroll.add_child(_fin_grid)
+
+	# --- Page Avis (façon Google) : note + répartition + plaintes à gauche, commentaires à droite
+	var rp := HBoxContainer.new()
+	rp.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rp.add_theme_constant_override("separation", 18)
+	pages.add_child(rp)
+	_dash_pages["reviews"] = rp
+	var rleft := VBoxContainer.new()
+	rleft.custom_minimum_size.x = 330
+	rleft.add_theme_constant_override("separation", 6)
+	rp.add_child(rleft)
+	var score_row := HBoxContainer.new()
+	score_row.add_theme_constant_override("separation", 12)
+	rleft.add_child(score_row)
+	_review_score = UiTheme.label("–", 56, UiTheme.TEXT, true)
+	score_row.add_child(_review_score)
+	var score_col := VBoxContainer.new()
+	score_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	score_row.add_child(score_col)
+	_review_stars = UiTheme.icon("", 24, UiTheme.ACCENT)
+	score_col.add_child(_review_stars)
+	_review_count = UiTheme.label("", 14, UiTheme.MUTED)
+	score_col.add_child(_review_count)
+	for i in range(5, 0, -1):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		rleft.add_child(row)
+		row.add_child(UiTheme.label(str(i), 14, UiTheme.MUTED))
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 10)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("fill", UiTheme.box(UiTheme.ACCENT, 5))
+		row.add_child(bar)
+		_review_bars.push_front(bar) # index 0 = 1 étoile
+	rleft.add_child(UiTheme.label("Plaintes fréquentes", 16, UiTheme.TEXT, true))
+	_complaints_box = VBoxContainer.new()
+	_complaints_box.add_theme_constant_override("separation", 4)
+	rleft.add_child(_complaints_box)
+	var rscroll := ScrollContainer.new()
+	rscroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rp.add_child(rscroll)
+	_reviews_list = VBoxContainer.new()
+	_reviews_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reviews_list.add_theme_constant_override("separation", 8)
+	rscroll.add_child(_reviews_list)
+
+	_show_dash_page("gauges")
+
+
+func _make_gauge_row(parent: Node, key: String) -> Dictionary:
+	var g: Dictionary = ParkRatings.GAUGES[key]
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiTheme.box(Color(UiTheme.BG_LIGHT, 0.7), 10))
+	parent.add_child(card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	card.add_child(row)
+	var ic := UiTheme.icon(g.icon, 26)
+	row.add_child(ic)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 2)
+	row.add_child(col)
+	var top := HBoxContainer.new()
+	col.add_child(top)
+	var name_l := UiTheme.label(g.label, 16, UiTheme.TEXT, true)
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(name_l)
+	var value := UiTheme.label("", 16, UiTheme.TEXT, true)
+	top.add_child(value)
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 10
+	var fill := UiTheme.box(UiTheme.GOOD, 5)
+	bar.add_theme_stylebox_override("fill", fill)
+	col.add_child(bar)
+	var help := UiTheme.label(g.help, 12, UiTheme.MUTED)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(help)
+	return {"bar": bar, "fill": fill, "value": value, "icon": ic}
+
+
+func _build_dialog() -> void:
+	_dialog = ColorRect.new()
+	(_dialog as ColorRect).color = Color(0, 0, 0, 0.5)
+	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dialog.visible = false
-	root.add_child(_dialog)
+	_root.add_child(_dialog)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dialog.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(480, 0)
+	center.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	_dialog.add_child(_margin(box, 20))
-	_dialog_title = _title(box)
+	box.add_theme_constant_override("separation", 14)
+	panel.add_child(_margin(box, 18))
+	var icon := UiTheme.icon(UiTheme.I_TROPHY, 48, UiTheme.ACCENT)
+	icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(icon)
+	_dialog_title = UiTheme.label("", 26, UiTheme.TEXT, true)
 	_dialog_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_dialog_body = Label.new()
-	_dialog_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_dialog_title)
+	_dialog_body = _wrap_label("", 17, UiTheme.MUTED)
 	_dialog_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_dialog_body)
-	_button(box, "OK", func() -> void: _dialog.visible = false)
+	var ok := UiTheme.icon_button(UiTheme.I_CHECK, "C'est parti !", 22)
+	ok.custom_minimum_size.y = 52
+	ok.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.ACCENT, 14, UiTheme.ACCENT_DARK, 2))
+	_set_button_content_color(ok, UiTheme.BG)
+	ok.pressed.connect(func() -> void: _dialog.visible = false)
+	box.add_child(ok)
 
 
-# --- Panneaux ------------------------------------------------------------------------
+func _build_toast() -> void:
+	_toast_panel = PanelContainer.new()
+	_toast_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast_panel.position.y = 112
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.add_theme_stylebox_override("panel", UiTheme.box(Color(UiTheme.BG, 0.92), 22, UiTheme.ACCENT, 2, 8))
+	_toast_panel.visible = false
+	_root.add_child(_toast_panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_toast_panel.add_child(row)
+	row.add_child(UiTheme.icon(UiTheme.I_INFO, 22, UiTheme.ACCENT))
+	_toast = UiTheme.label("", 17, UiTheme.TEXT, true)
+	row.add_child(_toast)
 
-func _side_panel(root: Control, content: VBoxContainer, preset := Control.PRESET_CENTER_RIGHT) -> PanelContainer:
+
+# =====================================================================================
+# Panneaux
+# =====================================================================================
+
+func _side_panel(content: VBoxContainer, preset: Control.LayoutPreset, width: int) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(preset)
 	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH if preset == Control.PRESET_CENTER_RIGHT else Control.GROW_DIRECTION_END
 	p.position.x -= 12
-	p.custom_minimum_size = Vector2(320, 0)
+	p.custom_minimum_size = Vector2(width, 0)
 	p.visible = false
-	content.add_theme_constant_override("separation", 8)
-	p.add_child(_margin(content))
-	root.add_child(p)
+	content.add_theme_constant_override("separation", 10)
+	p.add_child(_margin(content, 6))
+	_root.add_child(p)
 	_panels.append(p)
 	return p
 
 
-func _open_panel(p: PanelContainer) -> void:
+func _open_panel(p: Control) -> void:
 	for other in _panels:
 		other.visible = other == p
 	if p != _info and is_instance_valid(_selected):
@@ -364,21 +885,130 @@ func _open_panel(p: PanelContainer) -> void:
 		_selected = null
 	if p != _menu:
 		_confirm_new = false
-		_new_game_btn.text = "Nouvelle partie"
+		_set_btn_text(_new_game_btn, "Nouvelle partie")
 	_update_stats()
 
 
-func _toggle_panel(p: PanelContainer) -> void:
+func _toggle_panel(p: Control) -> void:
 	_open_panel(null if p.visible else p)
+
+
+func _show_dash_page(page: String) -> void:
+	for k in _dash_pages:
+		_dash_pages[k].visible = k == page
+		_dash_tabs[k].button_pressed = k == page
+	_update_stats()
+
+
+func _select_category(cat: BuildingData.Category, from_user := false) -> void:
+	# Retoucher l'onglet actif replie/déplie les cartes
+	if from_user and cat == _category and _cards_scroll.visible:
+		_cards_scroll.visible = false
+	else:
+		_cards_scroll.visible = true
+	_category = cat
+	for k in _tab_buttons:
+		_tab_buttons[k].button_pressed = k == cat and _cards_scroll.visible
+	for d: BuildingData in _cards:
+		_cards[d].button.visible = d.category == cat
+	_cards_scroll.scroll_horizontal = 0
+	_update_cards()
+
+
+func _toggle_tool(tool: String) -> void:
+	var modes := {"path": BuildController.Mode.PATH, "bulldoze": BuildController.Mode.BULLDOZE, "land": BuildController.Mode.LAND}
+	if controller.mode == modes[tool]:
+		controller.cancel()
+	elif tool == "path":
+		controller.select_path()
+	elif tool == "land":
+		controller.select_land()
+	else:
+		controller.select_bulldoze()
+
+
+func _on_mode_changed(hint: String) -> void:
+	_hint.text = hint
+	_hint_panel.visible = hint != ""
+	_tool_buttons["path"].button_pressed = controller.mode == BuildController.Mode.PATH
+	_tool_buttons["bulldoze"].button_pressed = controller.mode == BuildController.Mode.BULLDOZE
+	_tool_buttons["land"].button_pressed = controller.mode == BuildController.Mode.LAND
+	_show_detail(controller.selected_data())
+
+
+func _on_ghost_changed(shown: bool, valid: bool) -> void:
+	_ghost_shown = shown
+	_confirm_btn.disabled = not valid
+	match controller.mode:
+		BuildController.Mode.PLACE:
+			_set_btn_text(_confirm_btn, "Construire · %s" % UiTheme.money(controller.pending_cost()))
+		BuildController.Mode.MOVE:
+			_set_btn_text(_confirm_btn, "Déplacer ici")
+		BuildController.Mode.LAND:
+			_set_btn_text(_confirm_btn, "Acheter · %s" % UiTheme.money(controller.pending_cost()))
+	_update_confirm_row()
+
+
+func _on_undo_changed(available: bool) -> void:
+	_undo_available = available
+	_update_confirm_row()
+
+
+func _update_confirm_row() -> void:
+	_confirm_btn.visible = _ghost_shown
+	_cancel_btn.visible = _ghost_shown
+	_undo_btn.visible = _undo_available
+	_confirm_row.visible = _ghost_shown or _undo_available
+	_confirm_row.reset_size()
+
+
+## Fiche descriptive d'un bâtiment (survol ou placement)
+func _show_detail(d: BuildingData) -> void:
+	if d == null:
+		_detail_panel.visible = false
+		return
+	_detail_panel.visible = true
+	_detail_icon.text = d.icon
+	_detail_icon.add_theme_color_override("font_color", d.category_color())
+	_detail_title.text = d.display_name
+	_detail_body.text = d.description if d.description != "" else _default_description(d)
+	var lines: PackedStringArray = []
+	lines.append("%s · %d×%d cases" % [d.category_label(), d.size.x, d.size.y])
+	if d.is_ride():
+		lines.append("Divertissement +%d · %d places · gratuit" % [int(d.appeal), d.capacity])
+	elif d.sells():
+		lines.append("Vend %d $ · %d client(s) à la fois" % [d.ticket_price, d.capacity])
+	elif d.kind == BuildingData.Kind.DECOR:
+		lines.append("Beauté +%d" % int(d.appeal))
+	var eff := _effects_text(d)
+	if eff != "":
+		lines.append(eff)
+	lines.append("Coût %s · entretien %d $/jour" % [UiTheme.money(d.cost), d.upkeep])
+	if GameState.popularity < d.unlock_popularity:
+		lines.append("Débloqué à %d de popularité" % int(d.unlock_popularity))
+	_detail_stats.text = "\n".join(lines)
+	_detail_panel.reset_size()
+	_detail_panel.position.y = _root.size.y - 180 - _detail_panel.get_combined_minimum_size().y
+
+
+func _default_description(d: BuildingData) -> String:
+	match d.category:
+		BuildingData.Category.DECOR:
+			return "Embellit le parc : remplit la jauge Beauté."
+		BuildingData.Category.SERVICE:
+			return "Service pour le confort des visiteurs."
+	return ""
 
 
 func _on_new_game_pressed() -> void:
 	if not _confirm_new:
 		_confirm_new = true
-		_new_game_btn.text = "Sûr ? Tout\nsera effacé"
+		_set_btn_text(_new_game_btn, "Sûr ? Tout sera effacé")
 		return
 	new_game_requested.emit()
 
+
+# --- Panneau bâtiment ------------------------------------------------------------------
 
 func show_building(b: Building) -> void:
 	if is_instance_valid(_selected):
@@ -392,7 +1022,13 @@ func show_building(b: Building) -> void:
 	_open_panel(_info)
 	_selected = b
 	b.selected = true
-	_info_price_row.visible = b.data.is_usable()
+	var d := b.data
+	_info_header.add_theme_stylebox_override("panel", UiTheme.box(d.category_color(), 12))
+	_info_icon.text = d.icon
+	_info_title.text = d.display_name
+	_info_cat.text = d.category_label()
+	_info_price_row.visible = d.sells()
+	_info_cond_row.visible = b.can_break()
 	_refresh_info()
 
 
@@ -404,42 +1040,56 @@ func _refresh_info() -> void:
 		return
 	var b := _selected
 	var d := b.data
-	_info_title.text = d.display_name
-	var lines: PackedStringArray = []
+	for c in _info_body.get_children():
+		c.queue_free()
+	if d.description != "":
+		_info_body.add_child(_wrap_label(d.description, 14, UiTheme.MUTED))
+	if b.level > 1:
+		_info_line(UiTheme.I_STAR, "Niveau %d / %d" % [b.level, Building.MAX_LEVEL], UiTheme.ACCENT)
 	if d.kind == BuildingData.Kind.DECOR:
-		lines.append("Décor : embellit le parc")
-		lines.append("Attrait : +%d" % int(d.appeal))
+		_info_line(UiTheme.I_STAR, "Beauté +%d" % int(b.appeal()))
 	elif d.bin_radius > 0:
-		lines.append("Les visiteurs y jettent leurs")
-		lines.append("déchets (rayon %d cases)" % d.bin_radius)
+		_info_line("", "Couvre les allées sur %d cases" % d.bin_radius)
 	else:
 		if b.broken:
-			lines.append("EN PANNE")
-		else:
-			lines.append(("En marche" if b.running else "À l'arrêt") + " — %d/%d" % [b.riders.size(), d.capacity])
-		lines.append("File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
-		lines.append("Clients servis : %d" % b.total_riders)
-		lines.append("Recettes : %d $" % b.total_revenue)
-		if d.ticket_price > 0:
-			lines.append("Prix conseillé : %d $" % b.fair_price())
+			_info_line(UiTheme.I_WARNING, "EN PANNE", UiTheme.BAD)
+		elif d.is_ride():
+			_info_line(UiTheme.I_PLAY, ("En marche" if b.running else "En attente") + " · %d/%d à bord" % [b.riders.size(), b.capacity()])
+		_info_line(UiTheme.I_PEOPLE, "File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
+		_info_line(UiTheme.I_HAPPY, "Clients servis : %d" % b.total_riders)
+		if d.is_ride():
+			_info_line("", "Divertissement +%d (gratuit)" % int(b.appeal()), d.category_color())
+		if d.sells():
+			_info_line(UiTheme.I_MONEY, "Recettes : %s" % UiTheme.money(b.total_revenue), UiTheme.MONEY)
 		var effects := _effects_text(d)
 		if effects != "":
-			lines.append(effects)
+			_info_line(UiTheme.I_CHECK, effects)
 		if world.access_cells(b).is_empty():
-			lines.append("Attention : pas relié à un chemin !")
-	if b.can_break():
-		lines.append("État : %d %%" % int(b.condition))
-	lines.append("Entretien : %d $/jour" % d.upkeep)
-	_info_body.text = "\n".join(lines)
+			_info_line(UiTheme.I_WARNING, "Pas relié à un chemin !", UiTheme.BAD)
+	_info_line(UiTheme.I_TRENDING_DOWN, "Entretien : %d $/jour" % b.upkeep(), UiTheme.MUTED)
 
 	_info_price.text = "%d $" % b.ticket_price
 	var vf := b.value_factor()
-	_info_price.add_theme_color_override("font_color",
-		Color("ff7675") if vf < 0.7 else (Color("ffeaa7") if vf < 1.0 else Color("55efc4")))
+	_info_price.add_theme_color_override("font_color", UiTheme.BAD if vf < 0.7 else (UiTheme.ACCENT if vf < 1.0 else UiTheme.GOOD))
+	_info_price_hint.text = "conseillé %d $" % b.fair_price()
+	_info_cond_bar.value = b.condition
+	_info_cond_fill.bg_color = ParkRatings.color_for(b.condition)
 	_info_repair.visible = b.can_break() and b.condition < 100.0
-	_info_repair.text = "Réparer maintenant (%d $)" % b.repair_cost()
+	_set_btn_text(_info_repair, "Réparer · %s" % UiTheme.money(b.repair_cost()))
+	_info_upgrade.visible = b.can_upgrade()
+	if b.can_upgrade():
+		_set_btn_text(_info_upgrade, "Améliorer niv. %d · %s" % [b.level + 1, UiTheme.money(b.upgrade_cost())])
+		_info_upgrade.disabled = not GameState.can_afford(b.upgrade_cost())
 	if not _confirm_destroy:
-		_info_destroy.text = "Démolir (+%d $)" % (d.cost / 2)
+		_set_btn_text(_info_destroy, "Démolir +%s" % UiTheme.money(b.total_invested() / 2))
+
+
+func _info_line(code: String, text: String, color := UiTheme.TEXT) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.add_child(UiTheme.icon(code, 18, Color(color, 0.8)))
+	row.add_child(UiTheme.label(text, 15, color))
+	_info_body.add_child(row)
 
 
 func _effects_text(d: BuildingData) -> String:
@@ -457,6 +1107,12 @@ func _change_price(delta_price: int) -> void:
 		_refresh_info()
 
 
+func _on_upgrade_pressed() -> void:
+	if is_instance_valid(_selected) and world.upgrade_building(_selected):
+		GameState.notify.emit("%s amélioré au niveau %d !" % [_selected.data.display_name, _selected.level])
+		_refresh_info()
+
+
 func _on_repair_pressed() -> void:
 	if not is_instance_valid(_selected):
 		return
@@ -470,88 +1126,244 @@ func _on_destroy_pressed() -> void:
 		return
 	if not _confirm_destroy:
 		_confirm_destroy = true
-		_info_destroy.text = "Confirmer ?"
+		_set_btn_text(_info_destroy, "Confirmer ?")
 		return
 	var b := _selected
 	show_building(null)
 	world.demolish(b)
 
 
-# --- Rafraîchissement ------------------------------------------------------------------
+# =====================================================================================
+# Rafraîchissement
+# =====================================================================================
 
 func _update_stats() -> void:
-	_money.text = "%d $" % GameState.money
-	_money.add_theme_color_override("font_color", Color("ff7675") if GameState.money < 0 else Color("55efc4"))
-	_visitors.text = "Visiteurs %d/%d" % [GameState.visitors_in_park, world.max_visitors()]
-	_pop_label.text = "Pop. %d" % int(GameState.popularity)
-	_pop_bar.value = GameState.popularity
+	_money.text = UiTheme.money(GameState.money)
+	_money.add_theme_color_override("font_color", UiTheme.BAD if GameState.money < 0 else UiTheme.TEXT)
+	var net := GameState.net_yesterday()
+	_money_delta.text = ("+" if net >= 0 else "") + "%d/j" % net
+	_money_delta.add_theme_color_override("font_color", UiTheme.MONEY if net >= 0 else UiTheme.BAD)
+	_visitors.text = "%d / %d" % [GameState.visitors_in_park, world.max_visitors()]
+	_stars.text = UiTheme.stars_text(GameState.stars())
+	_pop.text = "%d" % int(GameState.popularity)
 	_day.text = "Jour %d" % GameState.day
-	_fee.text = "%d $" % GameState.entry_fee
+	_day_bar.value = GameState.day_progress()
+	for spd in _speed_buttons:
+		_speed_buttons[spd].button_pressed = is_equal_approx(spd, GameState.speed)
 	_objective.text = Objectives.current_text()
-	for data: BuildingData in _build_buttons:
-		var b: Button = _build_buttons[data]
-		if not b.visible:
-			continue
-		var locked := GameState.popularity < data.unlock_popularity
-		if locked:
-			b.text = "%s\nPop. %d" % [data.display_name, int(data.unlock_popularity)]
-		else:
-			b.text = "%s\n%d $" % [data.display_name, data.cost]
-		b.disabled = locked or not GameState.can_afford(data.cost)
+	_update_cards()
 	_refresh_info()
 	if _staff_panel.visible:
-		_refresh_staff()
-	if _park_panel.visible:
-		_refresh_park()
+		for r in _staff_counts:
+			_staff_counts[r].text = str(world.staff_count(r))
+	if _dash.visible:
+		_refresh_dashboard()
 
 
-func _refresh_staff() -> void:
-	for r in _staff_labels:
-		var info: Dictionary = Catalog.STAFF[Staff.role_key(r)]
-		_staff_labels[r].text = "%s : %d\n%d $/jour chacun" % [info.name, world.staff_count(r), info.salary]
+func _update_cards() -> void:
+	for d: BuildingData in _cards:
+		var c: Dictionary = _cards[d]
+		if not c.button.visible:
+			continue
+		var locked := GameState.popularity < d.unlock_popularity
+		c.lock.visible = locked
+		c.price.text = "Pop. %d" % int(d.unlock_popularity) if locked else UiTheme.money(d.cost)
+		c.price.add_theme_color_override("font_color",
+			UiTheme.MUTED if locked else (UiTheme.ACCENT if GameState.can_afford(d.cost) else UiTheme.BAD))
+		c.button.modulate = Color(1, 1, 1, 0.55) if locked else Color.WHITE
+		var active := controller.selected_data() == d
+		c.button.add_theme_stylebox_override("normal",
+			UiTheme.box(UiTheme.BG_LIGHT.lightened(0.15), 12, UiTheme.ACCENT, 3) if active else UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.BORDER, 2))
 
 
-func _refresh_park() -> void:
-	var lines: PackedStringArray = []
-	lines.append("Popularité : %d (cible %d)" % [int(GameState.popularity), int(GameState.popularity_target())])
-	lines.append("Bonheur moyen : %d %%" % int(GameState.avg_happiness))
-	lines.append("Propreté : %d %%" % int(GameState.cleanliness))
-	lines.append("Visiteurs accueillis : %d" % GameState.visitors_total)
-	lines.append("")
-	lines.append("AVIS DES VISITEURS")
-	var top := GameState.top_complaints(4)
-	if top.is_empty():
-		lines.append("  Rien à signaler, ils sont ravis !")
-	for c in top:
-		lines.append("  « %s » ×%d" % [GameState.COMPLAINT_LABELS.get(c[0], c[0]), c[1]])
-	lines.append("")
-	lines.append("FINANCES (aujourd'hui / hier)")
+func _refresh_dashboard() -> void:
+	_dash_stars.text = UiTheme.stars_text(GameState.stars())
+	_dash_pop.text = "Popularité %d (cible %d) · %d visiteurs" % [int(GameState.popularity), int(GameState.popularity_target()), GameState.visitors_in_park]
+	if _dash_pages.gauges.visible:
+		for key in _gauge_rows:
+			var row: Dictionary = _gauge_rows[key]
+			var v := GameState.rating(key)
+			var col := ParkRatings.color_for(v)
+			row.bar.value = v
+			row.fill.bg_color = col
+			row.value.text = "%d" % int(v)
+			row.value.add_theme_color_override("font_color", col)
+			row.icon.add_theme_color_override("font_color", col)
+		for c in _advice_box.get_children():
+			c.queue_free()
+		if GameState.advice.is_empty():
+			_advice_box.add_child(_advice_card(UiTheme.I_CHECK, "Tout va bien ! Agrandissez le parc pour attirer plus de monde.", UiTheme.GOOD))
+		for a in GameState.advice.slice(0, 6):
+			var g: Dictionary = ParkRatings.GAUGES[a.gauge]
+			_advice_box.add_child(_advice_card(g.icon, a.text, ParkRatings.color_for(GameState.rating(a.gauge))))
+		_fee_label.text = "%d $" % GameState.entry_fee
+		var fair := GameState.fair_entry_fee()
+		_fee_hint.text = "Juste prix selon votre parc : %d $" % fair
+		_fee_label.add_theme_color_override("font_color", UiTheme.BAD if GameState.entry_fee > fair else UiTheme.GOOD)
+	elif _dash_pages.finances.visible:
+		_refresh_finances()
+	else:
+		_refresh_reviews()
+
+
+func _advice_card(code: String, text: String, color: Color) -> Control:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiTheme.box(Color(color, 0.14), 10, Color(color, 0.5), 1))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	card.add_child(row)
+	row.add_child(UiTheme.icon(code, 22, color))
+	var l := _wrap_label(text, 14, UiTheme.TEXT)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(l)
+	return card
+
+
+func _refresh_finances() -> void:
+	for c in _fin_grid.get_children():
+		c.queue_free()
+	_fin_grid.add_child(UiTheme.label("", 15))
+	_fin_grid.add_child(UiTheme.label("Aujourd'hui", 15, UiTheme.MUTED, true))
+	_fin_grid.add_child(UiTheme.label("Hier", 15, UiTheme.MUTED, true))
 	for k in GameState.INCOME_LABELS:
-		var t: int = GameState.income_today.get(k, 0)
-		var y: int = GameState.income_yesterday.get(k, 0)
-		if t or y:
-			lines.append("  + %s : %d / %d" % [GameState.INCOME_LABELS[k], t, y])
+		_fin_row(GameState.INCOME_LABELS[k], GameState.income_today.get(k, 0), GameState.income_yesterday.get(k, 0), UiTheme.MONEY, "+")
 	for k in GameState.EXPENSE_LABELS:
-		var t: int = GameState.expense_today.get(k, 0)
-		var y: int = GameState.expense_yesterday.get(k, 0)
-		if t or y:
-			lines.append("  − %s : %d / %d" % [GameState.EXPENSE_LABELS[k], t, y])
-	lines.append("  Bénéfice d'hier : %d $" % GameState.net_yesterday())
-	_park_body.text = "\n".join(lines)
+		_fin_row(GameState.EXPENSE_LABELS[k], GameState.expense_today.get(k, 0), GameState.expense_yesterday.get(k, 0), UiTheme.BAD, "-")
+	var today := GameState.total(GameState.income_today) - GameState.total(GameState.expense_today)
+	_fin_row("Bénéfice", today, GameState.net_yesterday(), UiTheme.ACCENT, "", true)
 
 
-func _on_mode_changed(hint: String) -> void:
-	_hint.text = hint
-	_hint.visible = hint != ""
+func _fin_row(title: String, today: int, yesterday: int, color: Color, prefix: String, bold := false) -> void:
+	_fin_grid.add_child(UiTheme.label(title, 16, UiTheme.TEXT, bold))
+	for v in [today, yesterday]:
+		var txt := "—" if v == 0 and prefix != "" else prefix + UiTheme.money(v)
+		_fin_grid.add_child(UiTheme.label(txt, 16, color if v != 0 else UiTheme.MUTED, bold))
+
+
+func _refresh_reviews() -> void:
+	var score := GameState.review_score()
+	_review_score.text = ("%.1f" % score).replace(".", ",") if GameState.review_count > 0 else "–"
+	_review_stars.text = UiTheme.stars_text(round(score * 2.0) / 2.0)
+	_review_count.text = "%d avis" % GameState.review_count
+	var dist := GameState.review_distribution()
+	var total := maxi(1, GameState.reviews.size())
+	for i in 5:
+		_review_bars[i].value = 100.0 * dist[i] / total
+
+	for c in _complaints_box.get_children():
+		c.queue_free()
+	var top := GameState.top_complaints(5)
+	if top.is_empty():
+		_complaints_box.add_child(UiTheme.label("Aucune, bravo !", 14, UiTheme.GOOD))
+	for c in top:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		_complaints_box.add_child(row)
+		row.add_child(UiTheme.icon(UiTheme.I_SAD, 18, UiTheme.BAD))
+		var l := UiTheme.label("%s ×%d" % [GameState.COMPLAINT_LABELS.get(c[0], c[0]), c[1]], 14)
+		row.add_child(l)
+
+	if not _reviews_dirty:
+		return
+	_reviews_dirty = false
+	for c in _reviews_list.get_children():
+		c.queue_free()
+	if GameState.reviews.is_empty():
+		_reviews_list.add_child(UiTheme.label("Pas encore d'avis : attendez que des visiteurs repartent.", 15, UiTheme.MUTED))
+	for r in GameState.reviews.slice(0, 25):
+		_reviews_list.add_child(_review_card(r))
+
+
+func _review_card(r: Dictionary) -> Control:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12))
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 2)
+	card.add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	col.add_child(head)
+	var prof: Dictionary = Visitor.PROFILES.get(r.get("profile", "famille"), Visitor.PROFILES.famille)
+	# Avatar : initiale dans une pastille de couleur
+	var avatar := PanelContainer.new()
+	avatar.add_theme_stylebox_override("panel", UiTheme.box(prof.color, 16))
+	avatar.custom_minimum_size = Vector2(32, 32)
+	var initial := UiTheme.label(String(r.name).substr(0, 1), 16, UiTheme.BG, true)
+	initial.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	avatar.add_child(initial)
+	head.add_child(avatar)
+	var who := VBoxContainer.new()
+	who.add_theme_constant_override("separation", -2)
+	head.add_child(who)
+	who.add_child(UiTheme.label(r.name, 15, UiTheme.TEXT, true))
+	who.add_child(UiTheme.label("%s · jour %d" % [prof.label, int(r.get("day", 1))], 12, UiTheme.MUTED))
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(spacer)
+	head.add_child(UiTheme.icon(UiTheme.stars_text(r.stars), 18, UiTheme.ACCENT))
+	var t := _wrap_label(r.text, 14, UiTheme.TEXT)
+	col.add_child(t)
+	return card
+
+
+func _build_review_popup() -> void:
+	_popup = PanelContainer.new()
+	_popup.position = Vector2(10, 110)
+	_popup.custom_minimum_size.x = 300
+	_popup.mouse_filter = Control.MOUSE_FILTER_STOP
+	_popup.add_theme_stylebox_override("panel", UiTheme.box(Color(1, 1, 1, 0.96), 16, Color(0, 0, 0, 0.1), 1, 8))
+	_popup.visible = false
+	_popup.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed:
+			_open_panel(_dash)
+			_show_dash_page("reviews"))
+	_root.add_child(_popup)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 2)
+	_popup.add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	col.add_child(head)
+	head.add_child(UiTheme.icon("\uf054", 18, Color("4285f4")))
+	_popup_name = UiTheme.label("", 14, Color("202124"), true)
+	head.add_child(_popup_name)
+	_popup_stars = UiTheme.icon("", 15, Color("fbbc04"))
+	head.add_child(_popup_stars)
+	_popup_text = UiTheme.label("", 13, Color("3c4043"))
+	_popup_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_popup_text.custom_minimum_size.x = 280
+	col.add_child(_popup_text)
+
+
+func _on_review_added(r: Dictionary) -> void:
+	_reviews_dirty = true
+	# Une bulle de temps en temps, pas à chaque avis
+	var now := Time.get_ticks_msec()
+	if now - _last_popup_ms < 14000 or _dash.visible:
+		return
+	_last_popup_ms = now
+	_popup_name.text = r.name
+	_popup_stars.text = UiTheme.stars_text(r.stars)
+	_popup_text.text = r.text
+	_popup_time = 6.0
+	_popup.modulate.a = 1.0
+	_popup.visible = true
+	_popup.reset_size()
 
 
 func _show_toast(text: String) -> void:
 	_toast.text = text
 	_toast_time = 3.0
-	_toast.modulate.a = 1.0
+	_toast_panel.modulate.a = 1.0
+	_toast_panel.visible = true
+	# Recentre (la taille change avec le texte)
+	_toast_panel.reset_size()
+	_toast_panel.position.x = (_root.size.x - _toast_panel.get_combined_minimum_size().x) * 0.5
 
 
-# --- Petites briques ---------------------------------------------------------------------
+# =====================================================================================
+# Petites briques
+# =====================================================================================
 
 func _margin(child: Control, m := 14) -> MarginContainer:
 	var mc := MarginContainer.new()
@@ -561,52 +1373,39 @@ func _margin(child: Control, m := 14) -> MarginContainer:
 	return mc
 
 
-func _title(parent: Node) -> Label:
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", 24)
-	parent.add_child(l)
+func _panel_title(parent: Node, code: String, text: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	row.add_child(UiTheme.icon(code, 26, UiTheme.ACCENT))
+	row.add_child(UiTheme.label(text, 22, UiTheme.TEXT, true))
+
+
+func _wrap_label(text: String, size: int, color: Color) -> Label:
+	var l := UiTheme.label(text, size, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 200
 	return l
 
 
-func _floating_label(root: Control, preset: Control.LayoutPreset, color: Color) -> Label:
-	var l := Label.new()
-	l.set_anchors_preset(preset)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(l)
-	return l
-
-
-func _label(parent: Node) -> Label:
-	var l := Label.new()
-	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	parent.add_child(l)
-	return l
-
-
-func _button(parent: Node, text: String, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(44, 44)
-	b.focus_mode = Control.FOCUS_NONE
+func _small_icon_btn(parent: Node, code: String, cb: Callable) -> Button:
+	var b := UiTheme.icon_button(code, "", 20)
+	b.custom_minimum_size = Vector2(40, 40)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
 
 
-func _small_button(parent: Node, text: String, cb: Callable) -> Button:
-	var b := _button(parent, text, cb)
-	b.add_theme_font_size_override("font_size", 16)
-	b.custom_minimum_size = Vector2(0, 40)
-	return b
+## Change le texte d'un bouton UiTheme.icon_button et adapte sa largeur.
+func _set_btn_text(b: Button, text: String) -> void:
+	var row := b.get_child(0) as HBoxContainer
+	var l := row.get_child(1) as Label
+	if l.text == text:
+		return
+	l.text = text
+	b.custom_minimum_size.x = row.get_combined_minimum_size().x + 28
 
 
-func _tool_button(parent: Node, text: String, cb: Callable) -> Button:
-	var b := _button(parent, text, cb)
-	b.custom_minimum_size = Vector2(140, 70)
-	b.add_theme_font_size_override("font_size", 16)
-	return b
+func _set_button_content_color(b: Button, color: Color) -> void:
+	for c in b.get_child(0).get_children():
+		(c as Label).add_theme_color_override("font_color", color)

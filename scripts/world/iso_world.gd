@@ -6,7 +6,11 @@ extends Node2D
 signal buildings_changed
 signal staff_changed
 
-const MAP_SIZE := Vector2i(40, 40)
+const MAP_SIZE := Vector2i(64, 64)
+## Terrain vendu par parcelles de CHUNK x CHUNK cases
+const CHUNK := 8
+const LAND_BASE_PRICE := 1500
+const LAND_PRICE_GROWTH := 1.35
 const TILE_SIZE := Vector2i(64, 32)
 const ATLAS_PATH := "res://assets/tiles/ground_atlas.png"
 
@@ -35,6 +39,29 @@ var _spawn_timer := 0.0
 var _litter: Dictionary = {} ## Vector2i -> nb de déchets
 var _litter_claims: Dictionary = {} ## Vector2i -> Staff
 var _litter_layer: Node2D
+var _grid_layer: Node2D
+var _ratings_timer := 0.0
+var _land_layer: Node2D
+## Parcelles possédées : Vector2i (coordonnées de parcelle) -> true
+var owned_chunks: Dictionary = {}
+var land_bought := 0
+## Parcelle mise en évidence (achat en cours), (-1,-1) = aucune
+var highlighted_chunk := Vector2i(-1, -1):
+	set(v):
+		highlighted_chunk = v
+		if _land_layer:
+			_land_layer.queue_redraw()
+var show_land_prices := false:
+	set(v):
+		show_land_prices = v
+		if _land_layer:
+			_land_layer.queue_redraw()
+## Affiche la grille de construction
+var show_grid := false:
+	set(v):
+		show_grid = v
+		if _grid_layer:
+			_grid_layer.visible = v
 
 
 func _ready() -> void:
@@ -42,6 +69,17 @@ func _ready() -> void:
 	ground.name = "Ground"
 	ground.tile_set = _build_tileset()
 	add_child(ground)
+
+	_grid_layer = Node2D.new()
+	_grid_layer.name = "Grid"
+	_grid_layer.visible = false
+	_grid_layer.draw.connect(_draw_grid)
+	add_child(_grid_layer)
+
+	_land_layer = Node2D.new()
+	_land_layer.name = "Land"
+	_land_layer.draw.connect(_draw_land)
+	add_child(_land_layer)
 
 	_litter_layer = Node2D.new()
 	_litter_layer.name = "Litter"
@@ -65,16 +103,27 @@ func _ready() -> void:
 			var t := TILE_GRASS_ALT if rng.randf() < 0.25 else TILE_GRASS
 			ground.set_cell(Vector2i(x, y), 0, Vector2i(t, 0))
 
+	# Terrain de départ : 2x2 parcelles autour de l'entrée
+	var ec := entrance_cell / CHUNK
+	for cx in [ec.x - 1, ec.x]:
+		for cy in [ec.y - 1, ec.y]:
+			owned_chunks[Vector2i(cx, cy)] = true
+
 	# Entrée + petit bout d'allée de départ
 	_set_walkable(entrance_cell, TILE_ENTRANCE)
 	for i in range(1, 7):
 		_set_walkable(entrance_cell + Vector2i(0, -i), TILE_PATH)
 
 	GameState.day_passed.connect(_on_day_passed)
-	buildings_changed.connect(_update_park_scores)
+	buildings_changed.connect(update_ratings)
+	update_ratings()
 
 
 func _process(delta: float) -> void:
+	_ratings_timer -= delta
+	if _ratings_timer <= 0.0:
+		_ratings_timer = 1.0
+		update_ratings()
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = _spawn_interval()
@@ -115,8 +164,11 @@ func is_walkable(cell: Vector2i) -> bool:
 	return t == TILE_PATH or t == TILE_ENTRANCE
 
 
-func is_free(cell: Vector2i) -> bool:
-	return in_bounds(cell) and not _occupied.has(cell) and not is_walkable(cell)
+func is_free(cell: Vector2i, ignore: Building = null) -> bool:
+	if not in_bounds(cell) or not is_owned(cell) or is_walkable(cell):
+		return false
+	var occ: Building = _occupied.get(cell)
+	return occ == null or occ == ignore
 
 
 func world_to_cell(world_pos: Vector2) -> Vector2i:
@@ -183,9 +235,9 @@ func find_path(from: Vector2i, to: Vector2i) -> PackedVector2Array:
 
 # --- Construction ---------------------------------------------------------------
 
-func can_place(data: BuildingData, origin: Vector2i) -> bool:
+func can_place(data: BuildingData, origin: Vector2i, ignore: Building = null) -> bool:
 	for c in footprint_cells(origin, data.size):
-		if not is_free(c):
+		if not is_free(c, ignore):
 			return false
 	return true
 
@@ -211,6 +263,8 @@ func place_building(data: BuildingData, origin: Vector2i, free := false) -> Buil
 
 func place_path(cell: Vector2i) -> bool:
 	if not is_free(cell):
+		if in_bounds(cell) and not is_owned(cell) and not is_walkable(cell):
+			GameState.notify.emit("Terrain non acheté")
 		return false
 	if not GameState.spend(Catalog.PATH_COST, "construction"):
 		return false
@@ -232,13 +286,134 @@ func bulldoze(cell: Vector2i) -> bool:
 	return false
 
 
-func demolish(b: Building) -> void:
+func demolish(b: Building, refund_ratio := 0.5) -> void:
 	for c in b.cells():
 		_occupied.erase(c)
 	buildings.erase(b)
-	GameState.earn(b.data.cost / 2, "reventes")
+	var refund := int(b.total_invested() * refund_ratio)
+	if refund_ratio >= 1.0:
+		# Annulation : on rembourse comme si rien ne s'était passé
+		GameState.money += refund
+		GameState.expense_today["construction"] = maxi(0, GameState.expense_today.get("construction", 0) - refund)
+		GameState.money_changed.emit(GameState.money)
+	else:
+		GameState.earn(refund, "reventes")
 	b.demolish()
 	buildings_changed.emit()
+
+
+## Déplace un bâtiment existant (gratuit). Les visiteurs en file repartent.
+func move_building(b: Building, origin: Vector2i) -> bool:
+	if not can_place(b.data, origin, b):
+		return false
+	for c in b.cells():
+		_occupied.erase(c)
+	b.release_all(0.0)
+	b.move_to(origin)
+	for c in b.cells():
+		_occupied[c] = b
+	buildings_changed.emit()
+	return true
+
+
+func upgrade_building(b: Building) -> bool:
+	if not b.can_upgrade():
+		return false
+	if not GameState.spend(b.upgrade_cost(), "ameliorations"):
+		return false
+	b.upgrade()
+	buildings_changed.emit()
+	return true
+
+
+# --- Terrain ------------------------------------------------------------------------
+
+func is_owned(cell: Vector2i) -> bool:
+	return owned_chunks.has(Vector2i(floori(cell.x / float(CHUNK)), floori(cell.y / float(CHUNK))))
+
+
+func chunk_of(cell: Vector2i) -> Vector2i:
+	return Vector2i(floori(cell.x / float(CHUNK)), floori(cell.y / float(CHUNK)))
+
+
+func chunk_count() -> Vector2i:
+	return MAP_SIZE / CHUNK
+
+
+func land_price() -> int:
+	return int(round(LAND_BASE_PRICE * pow(LAND_PRICE_GROWTH, land_bought) / 100.0)) * 100
+
+
+## Achetable : dans la carte, pas encore à nous, voisine d'une parcelle possédée.
+func can_buy_chunk(ch: Vector2i) -> bool:
+	var n := chunk_count()
+	if ch.x < 0 or ch.y < 0 or ch.x >= n.x or ch.y >= n.y or owned_chunks.has(ch):
+		return false
+	for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if owned_chunks.has(ch + d):
+			return true
+	return false
+
+
+func buy_chunk(ch: Vector2i) -> bool:
+	if not can_buy_chunk(ch):
+		return false
+	if not GameState.spend(land_price(), "terrain"):
+		return false
+	owned_chunks[ch] = true
+	land_bought += 1
+	_land_layer.queue_redraw()
+	return true
+
+
+func own_chunk_of(cell: Vector2i) -> void:
+	owned_chunks[chunk_of(cell)] = true
+	if _land_layer:
+		_land_layer.queue_redraw()
+
+
+func _draw_land() -> void:
+	var n := chunk_count()
+	var price := land_price()
+	for cx in n.x:
+		for cy in n.y:
+			var ch := Vector2i(cx, cy)
+			if owned_chunks.has(ch):
+				continue
+			var poly := footprint_polygon(ch * CHUNK, Vector2i(CHUNK, CHUNK))
+			var buyable := can_buy_chunk(ch)
+			_land_layer.draw_colored_polygon(poly, Color(0.05, 0.08, 0.12, 0.45 if buyable else 0.6))
+			if ch == highlighted_chunk:
+				_land_layer.draw_colored_polygon(poly, Color(1.0, 0.8, 0.2, 0.25))
+			if buyable and (show_land_prices or ch == highlighted_chunk):
+				var closed := poly.duplicate()
+				closed.append(poly[0])
+				_land_layer.draw_polyline(closed, Color(1.0, 0.8, 0.2, 0.9), 2.0)
+				var center := (poly[0] + poly[2]) * 0.5
+				var font := UiTheme.font_bold()
+				var txt := UiTheme.money(price)
+				var w := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+				_land_layer.draw_string_outline(font, center + Vector2(-w * 0.5, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, 6, Color(0, 0, 0, 0.8))
+				_land_layer.draw_string(font, center + Vector2(-w * 0.5, 8), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiTheme.ACCENT)
+				var ic := UiTheme.icon_font()
+				_land_layer.draw_string(ic, center + Vector2(-14, -18), "", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 1, 1, 0.85))
+	# Contour du terrain possédé
+	for ch in owned_chunks:
+		var poly := footprint_polygon(ch * CHUNK, Vector2i(CHUNK, CHUNK))
+		for i in 4:
+			var a := poly[i]
+			var b := poly[(i + 1) % 4]
+			# Bord de parcelle donnant sur un terrain non possédé
+			var dirs := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+			if not owned_chunks.has(ch + dirs[i]):
+				_land_layer.draw_line(a, b, Color(1, 1, 1, 0.35), 2.0)
+
+
+func land_to_save() -> Array:
+	var out := []
+	for ch in owned_chunks:
+		out.append([ch.x, ch.y])
+	return out
 
 
 ## Toutes les cases de chemin (hors entrée), pour la sauvegarde.
@@ -265,20 +440,17 @@ func restore_path(cell: Vector2i) -> void:
 
 # --- Visiteurs & économie --------------------------------------------------------
 
+## Capacité du parc : ce sont les attractions qui font venir le public.
 func max_visitors() -> int:
-	var rides := 0
-	for b in buildings:
-		if b.data.kind == BuildingData.Kind.RIDE:
-			rides += 1
-	return 5 + rides * 6 + int(GameState.popularity * 1.5)
+	return 8 + int(GameState.ride_appeal * 0.9 + GameState.popularity * 1.0)
 
 
 func _spawn_interval() -> float:
 	# Plus le parc est populaire, plus les visiteurs arrivent vite.
 	var base := lerpf(6.0, 0.6, GameState.popularity / 100.0)
-	# Un prix d'entrée élevé décourage.
-	var fee_factor := 1.0 + GameState.entry_fee / 25.0
-	return base * fee_factor
+	# Une entrée plus chère que le "juste prix" décourage.
+	var over := maxf(0.0, GameState.entry_fee - GameState.fair_entry_fee())
+	return base * (1.0 + over / 6.0)
 
 
 func _try_spawn_visitor() -> void:
@@ -294,7 +466,7 @@ func _try_spawn_visitor() -> void:
 func _on_day_passed(_day: int) -> void:
 	var total := 0
 	for b in buildings:
-		total += b.data.upkeep
+		total += b.upkeep()
 	if total > 0:
 		GameState.charge(total, "entretien")
 	var salaries := 0
@@ -304,22 +476,40 @@ func _on_day_passed(_day: int) -> void:
 		GameState.charge(salaries, "salaires")
 
 
-func _update_park_scores() -> void:
-	var ride := 0.0
-	var decor := 0.0
-	var seen := {}
-	for b in buildings:
-		match b.data.kind:
-			BuildingData.Kind.RIDE:
-				# La variété compte : un doublon rapporte moitié moins.
-				ride += b.data.appeal * (0.5 if seen.has(b.data.id) else 1.0)
-				seen[b.data.id] = true
-			BuildingData.Kind.SHOP, BuildingData.Kind.SERVICE:
-				ride += b.data.appeal
-			BuildingData.Kind.DECOR:
-				decor += b.data.appeal
-	GameState.ride_score = ride
-	GameState.decor_score = decor
+func update_ratings() -> void:
+	if ground == null:
+		return
+	var r := ParkRatings.compute(self)
+	GameState.ratings = r.values
+	GameState.advice = r.advice
+	GameState.ride_appeal = r.appeal
+
+
+## Petit texte qui s'envole (gains, etc.)
+func float_text(at: Vector2, text: String, color: Color) -> void:
+	var ft := FloatingText.new()
+	ft.setup(text, color)
+	ft.position = at
+	ft.z_index = 20
+	add_child(ft)
+
+
+func _draw_grid() -> void:
+	var col := Color(1, 1, 1, 0.08)
+	# Lignes le long des deux axes iso
+	for i in MAP_SIZE.x + 1:
+		var p0 := _corner(Vector2i(i, 0))
+		var p1 := _corner(Vector2i(i, MAP_SIZE.y))
+		_grid_layer.draw_line(p0, p1, col, 1.0)
+	for j in MAP_SIZE.y + 1:
+		var p0 := _corner(Vector2i(0, j))
+		var p1 := _corner(Vector2i(MAP_SIZE.x, j))
+		_grid_layer.draw_line(p0, p1, col, 1.0)
+
+
+## Coin "haut" d'une case (intersection de la grille)
+func _corner(c: Vector2i) -> Vector2:
+	return cell_center(c) + Vector2(0, -TILE_SIZE.y * 0.5)
 
 
 # --- Déchets ----------------------------------------------------------------------

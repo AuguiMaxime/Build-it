@@ -4,7 +4,10 @@ extends RefCounted
 ## Les visiteurs ne sont pas sauvegardés : au chargement, le parc se remplit à nouveau.
 
 const PATH := "user://save.json"
-const VERSION := 2
+const VERSION := 3
+## Les sauvegardes v1/v2 venaient d'une carte 40x40 (entrée en 20,39) :
+## on décale tout pour l'aligner sur l'entrée de la nouvelle carte.
+const OLD_ENTRANCE := Vector2i(20, 39)
 const OFFLINE_CAP_MIN := 120.0 ## gains hors-ligne plafonnés à 2 h
 const OFFLINE_RATE := 0.1 ## 10 % d'une journée de bénéfice par minute d'absence
 
@@ -32,6 +35,7 @@ static func save(world: IsoWorld) -> bool:
 			"revenue": b.total_revenue,
 			"condition": b.condition,
 			"broken": b.broken,
+			"level": b.level,
 		})
 	var data := {
 		"version": VERSION,
@@ -41,6 +45,8 @@ static func save(world: IsoWorld) -> bool:
 		"paths": paths,
 		"buildings": buildings,
 		"litter": world.litter_to_save(),
+		"land": world.land_to_save(),
+		"land_bought": world.land_bought,
 		"staff": {
 			"cleaner": world.staff_count(Staff.Role.CLEANER),
 			"mechanic": world.staff_count(Staff.Role.MECHANIC),
@@ -66,27 +72,45 @@ static func load_into(world: IsoWorld) -> bool:
 		return false
 	var text := FileAccess.get_file_as_string(PATH)
 	var data = JSON.parse_string(text)
-	if typeof(data) != TYPE_DICTIONARY or int(data.get("version", 0)) not in [1, VERSION]:
+	if typeof(data) != TYPE_DICTIONARY or int(data.get("version", 0)) not in [1, 2, VERSION]:
 		push_warning("Sauvegarde illisible ou d'une autre version, ignorée.")
 		return false
 
+	var version := int(data.get("version", 0))
+	var shift := Vector2i.ZERO if version >= 3 else world.entrance_cell - OLD_ENTRANCE
+
 	GameState.from_dict(data.get("state", {}))
 	world.clear_paths()
+	if data.has("land"):
+		world.owned_chunks.clear()
+		for ch in data.land:
+			world.owned_chunks[Vector2i(int(ch[0]), int(ch[1]))] = true
+		world.land_bought = int(data.get("land_bought", 0))
 	for p in data.get("paths", []):
-		world.restore_path(Vector2i(int(p[0]), int(p[1])))
+		var c := Vector2i(int(p[0]), int(p[1])) + shift
+		world.own_chunk_of(c) # anciennes sauvegardes : le terrain utilisé est acquis
+		world.restore_path(c)
 	for bd in data.get("buildings", []):
 		var def := Catalog.get_by_id(StringName(bd.get("id", "")))
 		if def == null:
 			continue # bâtiment retiré du catalogue depuis
-		var b := world.place_building(def, Vector2i(int(bd["x"]), int(bd["y"])), true)
+		var origin := Vector2i(int(bd["x"]), int(bd["y"])) + shift
+		for c in world.footprint_cells(origin, def.size):
+			world.own_chunk_of(c)
+		var b := world.place_building(def, origin, true)
 		if b:
-			b.ticket_price = int(bd.get("price", def.ticket_price))
+			b.level = clampi(int(bd.get("level", 1)), 1, Building.MAX_LEVEL)
+			# Depuis la v0.4 les attractions sont gratuites
+			b.ticket_price = 0 if def.is_ride() else int(bd.get("price", def.ticket_price))
 			b.total_riders = int(bd.get("riders", 0))
 			b.total_revenue = int(bd.get("revenue", 0))
 			b.condition = float(bd.get("condition", 100.0))
 			b.broken = bool(bd.get("broken", false))
 	world.buildings_changed.emit()
-	world.restore_litter(data.get("litter", []))
+	var litter: Array = []
+	for e in data.get("litter", []):
+		litter.append([int(e[0]) + shift.x, int(e[1]) + shift.y, e[2]])
+	world.restore_litter(litter)
 	var st: Dictionary = data.get("staff", {})
 	for i in int(st.get("cleaner", 0)):
 		world.hire(Staff.Role.CLEANER)

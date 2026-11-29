@@ -23,17 +23,52 @@ func _ready() -> void:
 		world.place_path(e + Vector2i(x, -10))
 	var carousel := _place(world, &"carousel", e + Vector2i(1, -6))
 	_place(world, &"bumper_cars", e + Vector2i(1, -9))
-	_place(world, &"hotdog", e + Vector2i(-1, -4))
+	var hotdog := _place(world, &"hotdog", e + Vector2i(-1, -4))
 	_place(world, &"drinks", e + Vector2i(-1, -5))
 	_place(world, &"toilets", e + Vector2i(1, -3))
 	_place(world, &"bin", e + Vector2i(-1, -3))
 	_place(world, &"bench", e + Vector2i(1, -2))
 	_place(world, &"tree", e + Vector2i(-2, -8))
+	_place(world, &"balloons", e + Vector2i(-1, -7))
 	assert(not world.access_cells(carousel).is_empty())
 	assert(not world.can_place(Catalog.get_by_id(&"carousel"), e + Vector2i(1, -6)))
 	world.hire(Staff.Role.CLEANER)
 	world.hire(Staff.Role.MECHANIC)
 	print("Argent après construction : ", GameState.money)
+
+	# --- Terrain : hors parcelle = interdit, puis achat d'une parcelle voisine ---
+	var outside := e + Vector2i(0, -20)
+	assert(not world.is_owned(outside))
+	assert(not world.place_path(outside))
+	var ch := world.chunk_of(outside + Vector2i(0, 4))
+	assert(world.can_buy_chunk(ch))
+	var price := world.land_price()
+	var money_before := GameState.money
+	assert(world.buy_chunk(ch))
+	assert(GameState.money == money_before - price and world.land_price() > price)
+	assert(world.place_path(outside + Vector2i(0, 4)))
+
+	# --- Placement en 2 temps + annulation ---
+	var ctrl: BuildController = main.get_node("BuildController")
+	var nb := world.buildings.size()
+	ctrl.select_building(Catalog.get_by_id(&"flowers"))
+	assert(world.buildings.size() == nb) # rien n'est construit tant qu'on ne valide pas
+	ctrl.confirm()
+	assert(world.buildings.size() == nb + 1)
+	money_before = GameState.money
+	ctrl.undo()
+	assert(world.buildings.size() == nb and GameState.money == money_before + 60)
+	ctrl.cancel()
+
+	# --- Déplacement d'un bâtiment ---
+	var tree := world.building_at(e + Vector2i(-2, -8))
+	ctrl.start_move(tree)
+	ctrl._move_ghost(e + Vector2i(-3, -12))
+	ctrl.confirm()
+	assert(tree.origin == e + Vector2i(-3, -12) and world.building_at(e + Vector2i(-2, -8)) == null)
+
+	# --- Amélioration ---
+	assert(world.upgrade_building(carousel) and carousel.level == 2 and carousel.capacity() == 8)
 
 	# --- Simulation ---
 	GameState.set_speed(8.0)
@@ -53,8 +88,18 @@ func _ready() -> void:
 				GameState.avg_happiness, GameState.cleanliness, world.total_litter(), Objectives.index,
 				carousel.condition, " PANNE" if carousel.broken else ""])
 	assert(not carousel.broken) # le mécanicien est passé
+	var gauges := PackedStringArray()
+	for k in ParkRatings.GAUGES:
+		gauges.append("%s=%d" % [k, int(GameState.rating(k))])
+	print("Jauges : ", ", ".join(gauges))
+	print("Conseils : ", GameState.advice.map(func(a): return a.text))
+	print("Étoiles : %.1f, entrée juste : %d $" % [GameState.stars(), GameState.fair_entry_fee()])
 	assert(Objectives.index >= 4)
 	print("Plaintes : ", GameState.top_complaints(5))
+	print("Avis : %d (note %.1f)" % [GameState.review_count, GameState.review_score()])
+	for r in GameState.reviews.slice(0, 4):
+		print("   %d★ %s (%s) : %s" % [r.stars, r.name, r.profile, r.text])
+	assert(GameState.review_count > 0)
 	print("Finances d'hier : +", GameState.income_yesterday, " -", GameState.expense_yesterday)
 
 	# --- Captures optionnelles ---
@@ -62,15 +107,35 @@ func _ready() -> void:
 		if a.begins_with("--shot="):
 			await _shot(hud, func() -> void: hud.show_building(carousel), a.trim_prefix("--shot="))
 		elif a.begins_with("--shot-park="):
-			await _shot(hud, func() -> void: hud._toggle_panel(hud._park_panel), a.trim_prefix("--shot-park="))
+			await _shot(hud, func() -> void: hud._toggle_panel(hud._dash), a.trim_prefix("--shot-park="))
+		elif a.begins_with("--shot-fin="):
+			await _shot(hud, func() -> void:
+				hud._toggle_panel(hud._dash)
+				hud._show_dash_page("finances"), a.trim_prefix("--shot-fin="))
+		elif a.begins_with("--shot-reviews="):
+			await _shot(hud, func() -> void:
+				hud._toggle_panel(hud._dash)
+				hud._show_dash_page("reviews"), a.trim_prefix("--shot-reviews="))
+		elif a.begins_with("--shot-land="):
+			await _shot(hud, func() -> void:
+				main.get_node("Camera").zoom = Vector2(0.6, 0.6)
+				main.get_node("BuildController").select_land(), a.trim_prefix("--shot-land="))
+			main.get_node("BuildController").cancel()
+			main.get_node("Camera").zoom = Vector2(1.5, 1.5)
+		elif a.begins_with("--shot-build="):
+			await _shot(hud, func() -> void:
+				hud._select_category(BuildingData.Category.THRILL)
+				main.get_node("BuildController").select_building(Catalog.get_by_id(&"pirate_ship")), a.trim_prefix("--shot-build="))
 	GameState.set_speed(8.0)
 
-	# --- Prix ---
-	assert(is_equal_approx(carousel.value_factor(), 1.0))
-	carousel.change_price(20)
-	assert(carousel.value_factor() < 0.3)
-	carousel.change_price(-18)
-	assert(carousel.total_riders > 0)
+	# --- Prix (seuls les commerces vendent, les attractions sont gratuites) ---
+	assert(carousel.ticket_price == 0 and is_equal_approx(carousel.value_factor(), 1.0))
+	assert(is_equal_approx(hotdog.value_factor(), 1.0))
+	hotdog.change_price(20)
+	assert(hotdog.value_factor() < 0.3)
+	hotdog.change_price(-19)
+	assert(carousel.total_riders > 0 and hotdog.total_revenue > 0)
+	var hotdog_origin := hotdog.origin
 
 	# --- Sauvegarde / rechargement ---
 	assert(SaveGame.save(world))
@@ -95,7 +160,10 @@ func _ready() -> void:
 	assert(world2.staff_count(Staff.Role.CLEANER) == 1 and world2.staff_count(Staff.Role.MECHANIC) == 1)
 	assert(Objectives.index == obj_saved)
 	var c2 := world2.building_at(carousel_origin)
-	assert(c2 != null and c2.ticket_price == 6)
+	assert(c2 != null and c2.ticket_price == 0)
+	assert(world2.building_at(hotdog_origin).ticket_price == 6)
+	assert(c2.level == 2 and world2.owned_chunks.size() == 5 and world2.land_bought == 1)
+	assert(GameState.reviews.size() > 0)
 	print("Rechargement OK : %d $, jour %d, %d chemins, %d bâtiments, %d déchets, objectif %d" % [
 		GameState.money, GameState.day, paths_saved, buildings_saved, litter_saved, Objectives.index])
 
@@ -115,6 +183,12 @@ func _ready() -> void:
 		waited += get_process_delta_time()
 	assert(world2.litter_at(dirty) == 0)
 	print("Déchets ramassés en %.0f s de jeu" % waited)
+
+	# --- Pas de dette : les charges ne font jamais passer sous 0 ---
+	GameState.money = 30
+	GameState.charge(500, "salaires")
+	assert(GameState.money == 0)
+	GameState.money = 5000
 
 	# --- Personnel / bulldozer ---
 	assert(world2.fire(Staff.Role.CLEANER))
@@ -136,6 +210,9 @@ func _place(world: IsoWorld, id: StringName, origin: Vector2i) -> Building:
 func _shot(hud: Hud, open: Callable, path: String) -> void:
 	GameState.set_speed(1.0)
 	open.call()
+	if GameState.reviews.size() > 0:
+		hud._last_popup_ms = -100000
+		hud._on_review_added(GameState.reviews[0])
 	await get_tree().create_timer(0.4).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(path)

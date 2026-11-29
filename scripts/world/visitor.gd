@@ -1,33 +1,57 @@
 class_name Visitor
 extends Node2D
-## Un visiteur : choisit où aller selon ses envies et ses besoins, fait la queue,
-## paie, salit (ou pas) le parc, se plaint, puis repart.
+## Un visiteur : il a un profil (famille, ado, gourmand, senior, touriste) qui change
+## ses besoins et ses goûts. Il choisit où aller, fait la queue, achète, salit (ou pas),
+## se plaint, puis repart en laissant parfois un avis.
 
 enum State { IDLE, WALKING, QUEUED, RIDING, LEAVING }
 
 const SPEED := 42.0 ## px/s
-const MAX_STAY := 300.0 ## s de jeu avant de vouloir rentrer
+const MAX_STAY := 320.0 ## durée de visite max (s de jeu)
 const NEED_DISCOMFORT := 70.0 ## au-dessus, le besoin fait baisser le bonheur
 const NEED_COMPLAIN := 90.0 ## au-dessus, le visiteur se plaint
+const REVIEW_CHANCE := 0.5
 
-## Vitesse d'augmentation des besoins (par seconde de jeu)
-const RATES := {"hunger": 0.8, "thirst": 1.1, "bladder": 0.7, "fatigue": 0.5}
+## Vitesse de base des besoins (par seconde de jeu)
+const BASE_RATES := {"hunger": 0.65, "thirst": 0.5, "bladder": 0.5, "fatigue": 0.45}
 const NEED_COMPLAINT := {"hunger": "faim", "thirst": "soif", "bladder": "toilettes", "fatigue": "fatigue"}
+
+## Profils : multiplicateurs de besoins, goûts, budget, fréquence d'apparition
+const PROFILES := {
+	"famille": {"label": "Famille", "weight": 3.0, "color": Color("74b9ff"),
+		"rates": {"hunger": 1.0, "thirst": 0.9, "bladder": 1.3, "fatigue": 1.3},
+		"family": 1.6, "thrill": 0.4, "shop": 1.3, "cash": 1.2},
+	"ado": {"label": "Ado", "weight": 2.0, "color": Color("ff7675"),
+		"rates": {"hunger": 1.2, "thirst": 1.1, "bladder": 0.7, "fatigue": 0.5},
+		"family": 0.6, "thrill": 2.0, "shop": 0.7, "cash": 0.7},
+	"gourmand": {"label": "Gourmand", "weight": 1.5, "color": Color("fdcb6e"),
+		"rates": {"hunger": 1.9, "thirst": 1.0, "bladder": 1.0, "fatigue": 0.9},
+		"family": 1.0, "thrill": 0.9, "shop": 0.8, "cash": 1.1},
+	"senior": {"label": "Senior", "weight": 1.2, "color": Color("dfe6e9"),
+		"rates": {"hunger": 0.8, "thirst": 0.8, "bladder": 1.6, "fatigue": 1.7},
+		"family": 1.3, "thrill": 0.15, "shop": 1.1, "cash": 1.4, "beauty": true},
+	"touriste": {"label": "Touriste", "weight": 1.2, "color": Color("a29bfe"),
+		"rates": {"hunger": 1.0, "thirst": 1.0, "bladder": 1.0, "fatigue": 1.1},
+		"family": 1.1, "thrill": 1.0, "shop": 2.2, "cash": 1.7, "beauty": true},
+}
 
 var world: IsoWorld
 var state: State = State.IDLE
 var cell: Vector2i
+var profile: String = "famille"
 var cash: int
 var happiness: float = 60.0 ## 0..100
 var needs := {"hunger": 0.0, "thirst": 0.0, "bladder": 0.0, "fatigue": 0.0} ## 0..100
 var target: Building
 var has_trash := false
 
+var _rates := {}
 var _path: PackedVector2Array
 var _path_idx := 0
 var _target_cell: Vector2i
 var _patience := 0.0
 var _stay := 0.0
+var _max_stay := MAX_STAY
 var _think := 0.0
 var _trash_timer := 0.0
 var _visited: Dictionary = {} ## id -> nb de fois
@@ -39,15 +63,33 @@ var _shirt: Color
 func setup(w: IsoWorld, start: Vector2i) -> void:
 	world = w
 	cell = start
-	cash = randi_range(30, 130)
+	profile = _pick_profile()
+	var p: Dictionary = PROFILES[profile]
+	cash = int(randi_range(40, 150) * p.cash)
 	for k in needs:
-		needs[k] = randf_range(0.0, 35.0)
+		needs[k] = randf_range(0.0, 30.0)
+		# Chacun est différent : ±35 % autour de son profil
+		_rates[k] = BASE_RATES[k] * p.rates[k] * randf_range(0.65, 1.35)
+	_max_stay = randf_range(0.45, 1.0) * MAX_STAY
 	_offset = Vector2(randf_range(-8, 8), randf_range(-3, 3))
-	_shirt = Color.from_hsv(randf(), 0.6, 0.9)
+	_shirt = Color(p.color).lerp(Color.from_hsv(randf(), 0.6, 0.9), 0.4)
 	position = world.cell_center(cell) + _offset
-	if GameState.entry_fee > 15:
-		happiness -= (GameState.entry_fee - 15) * 1.0
+	var over := GameState.entry_fee - GameState.fair_entry_fee()
+	if over > 0:
+		happiness -= over * 1.5
 		complain_once("entree")
+
+
+static func _pick_profile() -> String:
+	var total := 0.0
+	for k in PROFILES:
+		total += PROFILES[k].weight
+	var r := randf() * total
+	for k in PROFILES:
+		r -= PROFILES[k].weight
+		if r <= 0.0:
+			return k
+	return "famille"
 
 
 func _process(delta: float) -> void:
@@ -55,13 +97,16 @@ func _process(delta: float) -> void:
 	if state != State.RIDING:
 		var walking := state == State.WALKING or state == State.LEAVING
 		for k in needs:
-			var rate: float = RATES[k] * (1.6 if k == "fatigue" and walking else 1.0)
+			var rate: float = _rates[k] * (1.5 if k == "fatigue" and walking else 1.0)
 			needs[k] = minf(100.0, needs[k] + delta * rate)
 			if needs[k] > NEED_DISCOMFORT:
 				happiness -= delta * 0.5
 			if needs[k] > NEED_COMPLAIN:
 				complain_once(NEED_COMPLAINT[k])
-		happiness -= delta * 0.2 # l'ennui guette
+		happiness -= delta * 0.18 # l'ennui guette
+		# Les amateurs de beaux parcs apprécient le décor en se promenant
+		if PROFILES[profile].get("beauty", false) and walking:
+			happiness += delta * GameState.rating("beauty") / 100.0 * 0.4
 	happiness = clampf(happiness, 0.0, 100.0)
 
 	if has_trash and state != State.RIDING and state != State.QUEUED:
@@ -88,7 +133,7 @@ func _process(delta: float) -> void:
 				_go_idle()
 
 	if state == State.IDLE or state == State.WALKING:
-		if happiness < 12.0 or _stay > MAX_STAY or cash <= 1:
+		if happiness < 12.0 or _stay > _max_stay or cash <= 1:
 			_leave()
 	queue_redraw()
 
@@ -97,6 +142,22 @@ func complain_once(key: String) -> void:
 	if not _complained.has(key):
 		_complained[key] = true
 		GameState.complain(key)
+
+
+func complaints() -> Array:
+	return _complained.keys()
+
+
+## Nom de l'attraction ou boutique la plus fréquentée (pour son avis)
+func favorite_name() -> String:
+	var best := ""
+	var best_n := 0
+	for id in _visited:
+		var d := Catalog.get_by_id(id)
+		if d and (d.is_ride() or d.category == BuildingData.Category.SHOP) and _visited[id] > best_n:
+			best_n = _visited[id]
+			best = d.display_name
+	return best
 
 
 func _walk(delta: float) -> void:
@@ -151,14 +212,22 @@ func _score(b: Building) -> float:
 	if not b.is_open() or b.ticket_price > cash or b.is_queue_full():
 		return 0.0
 	var d := b.data
+	var p: Dictionary = PROFILES[profile]
 	var need_score: float = (needs.hunger * maxf(0.0, d.hunger_relief)
 		+ needs.thirst * maxf(0.0, d.thirst_relief)
 		+ needs.bladder * maxf(0.0, d.bladder_relief)
 		+ needs.fatigue * maxf(0.0, d.fatigue_relief)) / 80.0
 	var fun := 0.0
-	if d.kind == BuildingData.Kind.RIDE:
-		var urgent: float = needs.values().max()
-		fun = d.appeal / (1.0 + _visited.get(d.id, 0) * 1.5) * (1.0 - urgent / 200.0)
+	var urgent: float = needs.values().max()
+	if d.is_ride():
+		var taste: float = p.thrill if d.category == BuildingData.Category.THRILL else p.family
+		fun = b.appeal() * taste / (1.0 + _visited.get(d.id, 0) * 1.5) * (1.0 - urgent / 200.0)
+	elif d.category == BuildingData.Category.SHOP:
+		# Envie d'achat : selon le profil et l'argent qu'il reste
+		fun = b.appeal() * 0.7 * p.shop * clampf(cash / 60.0, 0.2, 1.5) / (1.0 + _visited.get(d.id, 0) * 3.0)
+		fun *= (1.0 - urgent / 150.0)
+		if d.id == &"photo":
+			fun *= 0.5 + GameState.rating("beauty") / 100.0
 	var s: float = fun + need_score
 	if s <= 0.0:
 		return 0.0
@@ -220,6 +289,8 @@ func _leave() -> void:
 
 func _despawn() -> void:
 	GameState.visitor_left(happiness)
+	if randf() < REVIEW_CHANCE:
+		GameState.add_review(ReviewWriter.write(self))
 	queue_free()
 
 
@@ -245,13 +316,13 @@ func on_rejected() -> void:
 func on_ride_finished(b: Building) -> void:
 	visible = true
 	var d := b.data
-	happiness += d.appeal
+	happiness += b.appeal()
 	needs.hunger = clampf(needs.hunger - d.hunger_relief, 0.0, 100.0)
 	needs.thirst = clampf(needs.thirst - d.thirst_relief, 0.0, 100.0)
 	needs.bladder = clampf(needs.bladder - d.bladder_relief, 0.0, 100.0)
 	needs.fatigue = clampf(needs.fatigue - d.fatigue_relief, 0.0, 100.0)
 	# Soulager un besoin pressant fait vraiment plaisir
-	happiness += (d.hunger_relief + d.thirst_relief + d.bladder_relief + d.fatigue_relief) * 0.08
+	happiness += (maxf(0.0, d.hunger_relief) + maxf(0.0, d.thirst_relief) + maxf(0.0, d.bladder_relief) + maxf(0.0, d.fatigue_relief)) * 0.08
 	if d.leaves_trash:
 		has_trash = true
 		_trash_timer = randf_range(4.0, 12.0)
@@ -267,9 +338,10 @@ func on_building_broken(_b: Building) -> void:
 	_go_idle()
 
 
-func on_building_removed(_b: Building) -> void:
+## Bâtiment détruit ou déplacé pendant qu'on l'attendait
+func on_building_removed(_b: Building, penalty := 8.0) -> void:
 	visible = true
-	happiness -= 8.0
+	happiness -= penalty
 	if state == State.RIDING:
 		cell = _target_cell
 		position = world.cell_center(cell) + _offset

@@ -1,20 +1,32 @@
 class_name BuildingData
 extends Resource
-## Définition d'un type de bâtiment (attraction, boutique, service, décor).
-## Pour ajouter un bâtiment : une entrée dans Catalog, ou plus tard un fichier .tres.
+## Définition d'un type de bâtiment.
+## - Les attractions (familiales / sensations) sont gratuites : elles attirent du
+##   public et rendent les visiteurs heureux (jauges Divertissement, Variété).
+## - Les commerces (restauration, boissons, boutiques) vendent : c'est l'argent du parc.
+## - Les services et le décor remplissent les jauges Confort, Propreté, Beauté.
 
+## Comportement en jeu
 enum Kind { RIDE, SHOP, SERVICE, DECOR }
+## Catégorie affichée (onglets, couleurs, jauges)
+enum Category { FAMILY, THRILL, FOOD, DRINK, SHOP, SERVICE, DECOR }
 
-const KIND_LABELS := {
-	Kind.RIDE: "Attractions",
-	Kind.SHOP: "Boutiques",
-	Kind.SERVICE: "Services",
-	Kind.DECOR: "Décor",
+const CATEGORY_INFO := {
+	Category.FAMILY: {"label": "Familial", "icon": "", "color": Color("ff9f43")},
+	Category.THRILL: {"label": "Sensations", "icon": "", "color": Color("ee5253")},
+	Category.FOOD: {"label": "Restauration", "icon": "", "color": Color("feca57")},
+	Category.DRINK: {"label": "Boissons", "icon": "", "color": Color("48dbfb")},
+	Category.SHOP: {"label": "Boutiques", "icon": "", "color": Color("ff6b9d")},
+	Category.SERVICE: {"label": "Services", "icon": "", "color": Color("c8d6e5")},
+	Category.DECOR: {"label": "Décor", "icon": "", "color": Color("1dd1a1")},
 }
 
 @export var id: StringName
 @export var display_name: String = ""
-@export var kind: Kind = Kind.RIDE
+@export var category: Category = Category.FAMILY
+@export var kind: Kind = Kind.RIDE ## déduit de la catégorie par Catalog
+@export var icon: String = "" ## caractère de la police d'icônes
+@export var description: String = ""
 @export var size: Vector2i = Vector2i.ONE ## emprise en cases
 @export var height: float = 40.0 ## hauteur du bloc placeholder (px)
 @export var color: Color = Color.WHITE
@@ -25,11 +37,11 @@ const KIND_LABELS := {
 @export_group("Économie")
 @export var cost: int = 500
 @export var upkeep: int = 20 ## par jour
-@export var ticket_price: int = 5 ## prix conseillé
+@export var ticket_price: int = 0 ## prix de vente conseillé (0 = gratuit)
 @export var unlock_popularity: float = 0.0
 
 @export_group("Gameplay")
-@export var appeal: float = 10.0 ## bonheur apporté / attrait
+@export var appeal: float = 10.0 ## bonheur apporté / attrait / beauté
 @export var capacity: int = 4 ## visiteurs par cycle (0 = non utilisable)
 @export var duration: float = 4.0 ## durée d'un cycle (s)
 @export var max_queue: int = 8
@@ -46,3 +58,44 @@ const KIND_LABELS := {
 
 func is_usable() -> bool:
 	return kind != Kind.DECOR and capacity > 0
+
+
+func is_ride() -> bool:
+	return kind == Kind.RIDE
+
+
+func sells() -> bool:
+	return kind == Kind.SHOP
+
+
+## Clients servis par seconde (débit théorique)
+func throughput() -> float:
+	if capacity <= 0:
+		return 0.0
+	return capacity / (duration + 2.0)
+
+
+func category_label() -> String:
+	return CATEGORY_INFO[category].label
+
+
+func category_color() -> Color:
+	return CATEGORY_INFO[category].color
+
+
+## Résumé court de l'effet, pour les cartes de construction.
+func effect_text() -> String:
+	match category:
+		Category.FAMILY, Category.THRILL:
+			return "Fun +%d · %d places" % [int(appeal), capacity]
+		Category.FOOD, Category.DRINK, Category.SHOP:
+			return "Vend %d $" % ticket_price
+		Category.DECOR:
+			return "Beauté +%d" % int(appeal)
+	if bin_radius > 0:
+		return "Propreté"
+	if bladder_relief > 0:
+		return "Confort"
+	if fatigue_relief > 0:
+		return "Repos"
+	return ""

@@ -1,14 +1,22 @@
 class_name BuildController
 extends Node
-## Gère les modes de construction : placer un bâtiment, tracer des chemins, détruire.
+## Modes de construction : placer, déplacer, chemins, bulldozer, achat de terrain.
+## Placement en deux temps : on pose le fantôme (il ne se construit PAS tout seul),
+## on l'ajuste (glisser, retoucher ailleurs), puis on valide avec "Construire".
+## Juste après une construction, "Annuler" la rembourse intégralement.
 
 signal mode_changed(hint: String)
 ## Toucher un bâtiment hors mode construction (null = touché dans le vide)
 signal building_selected(b: Building)
+## État du fantôme / de la parcelle pour l'interface (bouton de validation)
+signal ghost_changed(shown: bool, valid: bool)
+## Une annulation est possible (ou ne l'est plus)
+signal undo_changed(available: bool)
 
-enum Mode { NONE, PLACE, PATH, BULLDOZE }
+enum Mode { NONE, PLACE, MOVE, PATH, BULLDOZE, LAND }
 
 const BuildingScript := preload("res://scripts/world/building.gd")
+const UNDO_WINDOW := 12.0 ## secondes réelles pour annuler
 
 var mode: Mode = Mode.NONE
 var world: IsoWorld
@@ -16,7 +24,13 @@ var camera: TouchCamera
 
 var _selected: BuildingData
 var _ghost: Building
+var _moving: Building
+## Sur PC le fantôme suit la souris jusqu'au premier clic, ensuite il reste posé.
+var _pinned := false
 var _last_painted := Vector2i(-999, -999)
+var _chunk := Vector2i(-1, -1)
+var _undo_building: Building
+var _undo_until := 0
 
 
 func setup(w: IsoWorld, cam: TouchCamera) -> void:
@@ -24,61 +38,218 @@ func setup(w: IsoWorld, cam: TouchCamera) -> void:
 	camera = cam
 	camera.tapped.connect(_on_tap)
 	camera.painted.connect(_on_paint)
+	camera.hovered.connect(_on_hover)
+	camera.grabbed_drag.connect(_on_grab_drag)
+	camera.grab_test = _is_on_ghost
+
+
+func _process(_delta: float) -> void:
+	if _undo_building and Time.get_ticks_msec() > _undo_until:
+		_undo_building = null
+		undo_changed.emit(false)
+
+
+func selected_data() -> BuildingData:
+	return _selected if mode == Mode.PLACE or mode == Mode.MOVE else null
+
+
+## Montant affiché sur le bouton de validation
+func pending_cost() -> int:
+	match mode:
+		Mode.PLACE:
+			return _selected.cost
+		Mode.LAND:
+			return world.land_price()
+	return 0
 
 
 func select_building(d: BuildingData) -> void:
-	_clear_ghost()
+	_reset()
 	_selected = d
-	_set_mode(Mode.PLACE, "%s (%d $) : touchez pour placer, touchez à nouveau pour construire" % [d.display_name, d.cost])
+	_set_mode(Mode.PLACE, "Placez le bâtiment, ajustez-le, puis validez")
+	# Fantôme posé sur l'emplacement libre le plus proche du centre de l'écran
+	_move_ghost(_nearest_free_cell(world.world_to_cell(camera.position)))
+	_pinned = false
+
+
+func start_move(b: Building) -> void:
+	_reset()
+	_selected = b.data
+	_moving = b
+	b.modulate.a = 0.35
+	_set_mode(Mode.MOVE, "Choisissez le nouvel emplacement, puis validez")
+	_move_ghost(b.origin + (b.data.size - Vector2i.ONE) / 2)
+	_pinned = true
 
 
 func select_path() -> void:
-	_clear_ghost()
-	_set_mode(Mode.PATH, "Chemin (%d $/case) : glissez pour tracer, 2 doigts pour bouger" % Catalog.PATH_COST)
+	_reset()
+	_set_mode(Mode.PATH, "Glissez pour tracer des chemins (%d $/case)" % Catalog.PATH_COST)
 
 
 func select_bulldoze() -> void:
-	_clear_ghost()
-	_set_mode(Mode.BULLDOZE, "Bulldozer : glissez pour détruire (50 % remboursés)")
+	_reset()
+	_set_mode(Mode.BULLDOZE, "Glissez pour détruire (50 % remboursés)")
+
+
+func select_land() -> void:
+	_reset()
+	world.show_land_prices = true
+	_set_mode(Mode.LAND, "Touchez une parcelle à vendre pour agrandir le parc")
 
 
 func cancel() -> void:
-	_clear_ghost()
+	_reset()
 	_set_mode(Mode.NONE, "")
+
+
+## Bouton de validation de l'interface.
+func confirm() -> void:
+	match mode:
+		Mode.PLACE:
+			if _ghost == null:
+				return
+			if not world.can_place(_selected, _ghost.origin):
+				GameState.notify.emit("Emplacement occupé")
+				return
+			var b := world.place_building(_selected, _ghost.origin)
+			if b:
+				world.float_text(b.global_position + Vector2(0, -b.data.height - 10), "-%d $" % _selected.cost, UiTheme.BAD)
+				_undo_building = b
+				_undo_until = Time.get_ticks_msec() + int(UNDO_WINDOW * 1000)
+				undo_changed.emit(true)
+			_refresh_ghost()
+		Mode.MOVE:
+			if _ghost and world.move_building(_moving, _ghost.origin):
+				GameState.notify.emit("%s déplacé" % _selected.display_name)
+				cancel()
+		Mode.LAND:
+			if world.buy_chunk(_chunk):
+				GameState.notify.emit("Nouveau terrain acheté !")
+				_chunk = Vector2i(-1, -1)
+				world.highlighted_chunk = _chunk
+				ghost_changed.emit(false, false)
+
+
+## Annule la dernière construction (remboursement complet).
+func undo() -> void:
+	if _undo_building and is_instance_valid(_undo_building) and _undo_building in world.buildings:
+		var label := _undo_building.data.display_name
+		world.demolish(_undo_building, 1.0)
+		GameState.notify.emit("%s annulé, remboursé" % label)
+	_undo_building = null
+	undo_changed.emit(false)
+	_refresh_ghost()
+
+
+func _reset() -> void:
+	_clear_ghost()
+	if is_instance_valid(_moving):
+		_moving.modulate.a = 1.0
+	_moving = null
+	_chunk = Vector2i(-1, -1)
+	world.highlighted_chunk = _chunk
+	world.show_land_prices = false
 
 
 func _set_mode(m: Mode, hint: String) -> void:
 	mode = m
+	camera.paint_mode = m == Mode.PATH or m == Mode.BULLDOZE
+	world.show_grid = m != Mode.NONE and m != Mode.LAND
+	_last_painted = Vector2i(-999, -999)
 	if m != Mode.NONE:
 		building_selected.emit(null)
-	camera.paint_mode = m == Mode.PATH or m == Mode.BULLDOZE
-	_last_painted = Vector2i(-999, -999)
 	mode_changed.emit(hint)
+	ghost_changed.emit(_ghost != null, _ghost != null and _ghost.ghost_valid)
 
 
 func _on_tap(world_pos: Vector2) -> void:
 	var cell := world.world_to_cell(world_pos)
-	if mode == Mode.NONE:
-		building_selected.emit(world.building_at(cell))
-		return
-	if mode != Mode.PLACE:
-		return
-	# On centre l'emprise sur la case touchée.
+	match mode:
+		Mode.NONE:
+			building_selected.emit(world.building_at(cell))
+		Mode.PLACE, Mode.MOVE:
+			# Toucher pose / déplace le fantôme. On ne construit qu'avec le bouton.
+			_move_ghost(cell)
+			_pinned = true
+		Mode.LAND:
+			var ch := world.chunk_of(cell)
+			if world.can_buy_chunk(ch):
+				_chunk = ch
+				world.highlighted_chunk = ch
+				ghost_changed.emit(true, GameState.can_afford(world.land_price()))
+			else:
+				GameState.notify.emit("Parcelle non disponible : elle doit toucher votre terrain")
+
+
+func _on_hover(world_pos: Vector2) -> void:
+	if (mode == Mode.PLACE or mode == Mode.MOVE) and not _pinned:
+		_move_ghost(world.world_to_cell(world_pos))
+
+
+func _on_grab_drag(world_pos: Vector2) -> void:
+	if mode == Mode.PLACE or mode == Mode.MOVE:
+		_move_ghost(world.world_to_cell(world_pos))
+
+
+func _is_on_ghost(world_pos: Vector2) -> bool:
+	if (mode != Mode.PLACE and mode != Mode.MOVE) or _ghost == null:
+		return false
+	return world.world_to_cell(world_pos) in _ghost.cells()
+
+
+## Cherche, en spirale, une case où le bâtiment tient (de préférence près d'un chemin).
+func _nearest_free_cell(center: Vector2i) -> Vector2i:
+	var half := (_selected.size - Vector2i.ONE) / 2
+	var fallback := Vector2i(-1, -1)
+	for r in range(0, 14):
+		for dx in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var cell := center + Vector2i(dx, dy)
+				var origin := cell - half
+				if not world.can_place(_selected, origin):
+					continue
+				if _touches_path(origin):
+					return cell
+				if fallback.x < 0:
+					fallback = cell
+	return fallback if fallback.x >= 0 else center
+
+
+func _touches_path(origin: Vector2i) -> bool:
+	if not _selected.is_usable():
+		return true
+	for c in world.footprint_cells(origin, _selected.size):
+		for n in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			if world.is_walkable(c + n):
+				return true
+	return false
+
+
+func _move_ghost(cell: Vector2i) -> void:
+	# On centre l'emprise sur la case visée.
 	var origin := cell - (_selected.size - Vector2i.ONE) / 2
-	if _ghost and _ghost.origin == origin:
-		if world.can_place(_selected, origin):
-			world.place_building(_selected, origin)
-			_clear_ghost()
-		return
 	if _ghost == null:
 		_ghost = BuildingScript.new()
 		_ghost.setup(_selected, origin, world, true)
 		_ghost.z_index = 10
 		world.add_child(_ghost)
-	else:
+	elif _ghost.origin != origin:
 		_ghost.move_to(origin)
-	_ghost.ghost_valid = world.can_place(_selected, origin)
+	_refresh_ghost()
+
+
+func _refresh_ghost() -> void:
+	if _ghost == null:
+		return
+	var ok := world.can_place(_selected, _ghost.origin, _moving)
+	if mode == Mode.PLACE:
+		ok = ok and GameState.can_afford(_selected.cost)
+	_ghost.ghost_valid = ok
 	_ghost.queue_redraw()
+	ghost_changed.emit(true, ok)
 
 
 func _on_paint(world_pos: Vector2) -> void:
@@ -97,3 +268,4 @@ func _clear_ghost() -> void:
 	if _ghost:
 		_ghost.queue_free()
 		_ghost = null
+	ghost_changed.emit(false, false)
