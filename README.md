@@ -1,6 +1,6 @@
 # Build-it
 
-Jeu mobile de gestion de parc d'attractions en **2D isométrique**, fait avec **Godot 4.5**.
+Jeu mobile de gestion de parc d'attractions en **2D isométrique**, fait avec **Godot 4.7**.
 
 Construis des attractions, trace des chemins, fixe le prix d'entrée. Plus les visiteurs repartent contents, plus le parc devient populaire. Plus il est populaire, plus il attire de monde, et plus tu gagnes d'argent à réinvestir.
 
@@ -8,7 +8,7 @@ Construis des attractions, trace des chemins, fixe le prix d'entrée. Plus les v
 
 ## Lancer le projet
 
-1. Ouvrir le dossier dans Godot 4.5 ou une version plus récente (Importer > `project.godot`).
+1. Ouvrir le dossier dans Godot 4.7 ou une version plus récente (Importer > `project.godot`).
 2. F5 pour lancer la partie.
 
 Sur PC, la souris simule le tactile : clic-glisser pour déplacer, molette pour zoomer.
