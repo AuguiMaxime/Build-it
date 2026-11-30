@@ -109,13 +109,22 @@ static func lp(a: float, b: float, h := 0.0) -> Vector2:
 
 ## Une face locale (normale +b = façade, +a = côté droit...) est-elle visible ?
 static func face_visible(n: Vector2i) -> bool:
-	var wn: Vector2i
-	match _rot:
-		0: wn = n
-		1: wn = Vector2i(n.y, -n.x)
-		2: wn = -n
-		_: wn = Vector2i(-n.y, n.x)
+	var wn := world_normal(n)
 	return wn == Vector2i(1, 0) or wn == Vector2i(0, 1)
+
+
+## Normale monde d'une face locale
+static func world_normal(n: Vector2i) -> Vector2i:
+	match _rot:
+		0: return n
+		1: return Vector2i(n.y, -n.x)
+		2: return -n
+		_: return Vector2i(-n.y, n.x)
+
+
+## Assombrissement d'une face verticale locale, selon la lumière (comme wbox)
+static func face_dark(n: Vector2i) -> float:
+	return 0.4 if world_normal(n) == Vector2i(1, 0) else 0.2
 
 
 ## Direction écran (normalisée) de l'axe local a
@@ -259,16 +268,43 @@ static func ring(ca: float, cb: float, r: float, h: float, col: Color, w := 1.5)
 
 
 static func cylinder(ca: float, cb: float, r: float, h0: float, h1: float, col: Color) -> void:
-	var side := ellipse(ca, cb, r, h0, 0.0, PI, 16)
-	side.append_array(ellipse(ca, cb, r, h1, PI, 0.0, 16))
+	frustum(ca, cb, r, r, h0, h1, col)
+
+
+## Tronc de cône (gobelet, pot...) : rayon r0 en bas, r1 en haut ; cap = disque du dessus
+static func frustum(ca: float, cb: float, r0: float, r1: float, h0: float, h1: float, col: Color, cap := true) -> void:
+	var side := ellipse(ca, cb, r0, h0, 0.0, PI, 16)
+	side.append_array(ellipse(ca, cb, r1, h1, PI, 0.0, 16))
 	# Dégradé horizontal : plus clair à gauche
 	var cols := PackedColorArray()
 	var ctr := lp(ca, cb, 0).x
+	var rm := maxf(r0, r1)
 	for q in side:
-		var k := clampf((q.x - ctr) / (RX * r) * 0.5 + 0.5, 0.0, 1.0)
+		var k := clampf((q.x - ctr) / (RX * rm) * 0.5 + 0.5, 0.0, 1.0)
 		cols.append(c(col.darkened(0.1).lerp(col.darkened(0.45), k)))
 	_ci.draw_polygon(side, cols)
-	disc(ca, cb, r, h1, col.lightened(0.06))
+	if cap:
+		disc(ca, cb, r1, h1, col.lightened(0.06))
+
+
+## Dôme posé sur un cercle local (rayon r, à la hauteur h), qui monte de dh px
+static func dome(ca: float, cb: float, r: float, h: float, dh: float, col: Color) -> void:
+	var ctr := lp(ca, cb, h)
+	var pts := ellipse(ca, cb, r, h, 0.0, PI, 12)
+	for i in 13:
+		var t := PI - PI * i / 12.0
+		pts.append(ctr + Vector2(cos(t) * RX * r, -sin(t) * (RY * r + dh)))
+	gpoly(Array(pts), col.lightened(0.15), col.darkened(0.2))
+	dot(ctr + Vector2(-RX * r * 0.35, -(RY * r + dh) * 0.6), maxf(1.2, r * 4.0), Color(1, 1, 1, 0.35))
+
+
+## Étoile à 5 branches, face à la caméra
+static func star(at: Vector2, r: float, col: Color) -> void:
+	var pts := []
+	for i in 10:
+		var a := -PI / 2 + i * PI / 5
+		pts.append(at + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * 0.45))
+	poly(pts, col)
 
 
 ## Cône rayé (toit de manège) ; rayures qui tournent avec spin ; festons et ampoules
@@ -605,21 +641,28 @@ static func _swings() -> float:
 
 
 static func _castle() -> float:
+	if _d.id == &"haunted_house":
+		return _haunted()
+	var kids := _d.id == &"kids_kingdom"
+	var fv := face_visible(Vector2i(0, 1))
 	var h := 32.0 + _w * 4.0
 	var a0 := 0.3
 	var b0 := 0.3
 	var a1 := _w - 0.3
 	var b1 := _dp - 0.3
+	if kids and not fv:
+		_kids_slide(a0, a1, b1, h)
 	box(a0, b0, a1, b1, 0, h, _d.color, false)
+	var brick := _d.color.darkened(0.12) if kids else _d.color.darkened(0.3)
 	# Briques sur les faces visibles
 	for i in range(1, int(h / 6.0)):
 		var hh := i * 6.0
 		if face_visible(Vector2i(0, 1)):
-			line(lp(a0, b1, hh), lp(a1, b1, hh), _d.color.darkened(0.3), 1.0)
+			line(lp(a0, b1, hh), lp(a1, b1, hh), brick, 1.0)
 		if face_visible(Vector2i(1, 0)):
-			line(lp(a1, b0, hh), lp(a1, b1, hh), _d.color.darkened(0.45), 1.0)
+			line(lp(a1, b0, hh), lp(a1, b1, hh), brick.darkened(0.2), 1.0)
 		if face_visible(Vector2i(-1, 0)):
-			line(lp(a0, b0, hh), lp(a0, b1, hh), _d.color.darkened(0.45), 1.0)
+			line(lp(a0, b0, hh), lp(a0, b1, hh), brick.darkened(0.2), 1.0)
 	# Créneaux sur tout le pourtour (dessinés en boîtes)
 	var n := int(_w * 3)
 	for i in n:
@@ -643,6 +686,16 @@ static func _castle() -> float:
 		for k in 2:
 			var aa := a0 + 0.3 + k * (a1 - a0 - 0.9)
 			window_b(b1, aa, h * 0.55, 0.25, 8, Color("ffeaa7") if fmod(_t + k, 3.0) < 2.4 or not _on else Color("2d3436"))
+		if kids:
+			# Arc-en-ciel au-dessus de la porte
+			var cols := [Color("ff7675"), Color("fdcb6e"), Color("55efc4"), Color("74b9ff")]
+			for k in 4:
+				var arc := PackedVector2Array()
+				var r := 0.48 - k * 0.06
+				for i in 13:
+					var tt := PI * i / 12.0
+					arc.append(lp(dm + cos(tt) * r, b1 + 0.01, 20 + sin(tt) * r * 30.0))
+				_ci.draw_polyline(arc, c(cols[k]), 2.5, true)
 	if face_visible(Vector2i(1, 0)):
 		for k in 2:
 			var bb := b0 + 0.3 + k * (b1 - b0 - 0.8)
@@ -657,10 +710,123 @@ static func _castle() -> float:
 		var q: Vector2 = cr[1]
 		cylinder(q.x, q.y, 0.3, 0, h + 16, _d.color.lightened(0.08))
 		ring(q.x, q.y, 0.3, h + 16, _d.color.darkened(0.3), 1.0)
-		cone(q.x, q.y, 0.36, h + 16, h + 38, _d.accent, _d.accent.lightened(0.25))
+		var ci: int = corners.find(cr)
+		var roof: Color = [_d.accent, Color("74b9ff"), Color("55efc4"), Color("a29bfe")][ci] if kids else _d.accent
+		cone(q.x, q.y, 0.36, h + 16, h + 38, roof, roof.lightened(0.3) if kids else _d.accent.lightened(0.25))
 		var flag := lp(q.x, q.y, h + 45)
-		poly([flag, flag + Vector2(9 + sin(_t * 3.0) * 2.0, 2), flag + Vector2(0, 5)], Color("e74c3c"))
+		var fc: Color = [Color("e74c3c"), Color("fdcb6e"), Color("0984e3"), Color("00b894")][ci] if kids else Color("e74c3c")
+		poly([flag, flag + Vector2(9 + sin(_t * 3.0) * 2.0, 2), flag + Vector2(0, 5)], fc)
+	if kids:
+		# Guirlande de fanions entre les tours de façade
+		if fv:
+			var n2 := 10
+			for i in n2:
+				var p0 := lp(lerpf(a0, a1, float(i) / n2), b1, h + 12 - sin(PI * i / n2) * 6.0)
+				var p1 := lp(lerpf(a0, a1, float(i + 1) / n2), b1, h + 12 - sin(PI * (i + 1) / n2) * 6.0)
+				poly([p0, p1, (p0 + p1) * 0.5 + Vector2(0, 6)], [Color("ff7675"), Color("fdcb6e"), Color("74b9ff"), Color("55efc4")][i % 4])
+			_kids_slide(a0, a1, b1, h)
 	return h + 48.0
+
+## Toboggan jaune qui descend du rempart, côté façade
+static func _kids_slide(a0: float, a1: float, b1: float, h: float) -> void:
+	var tube := PackedVector2Array()
+	for i in 13:
+		var k := i / 12.0
+		tube.append(lp(lerpf(a1 - 0.5, a1 - 0.05, k) + sin(k * PI) * 0.12, lerpf(b1, b1 + 0.28, k), lerpf(h - 4, 2, k)))
+	_ci.draw_polyline(tube, c(Color("e17055")), 7.0, true)
+	_ci.draw_polyline(tube, c(Color("fdcb6e")), 4.0, true)
+	if _on:
+		person(tube[int(fmod(_t * 0.6, 1.0) * 12)], Color("74b9ff"))
+
+
+## Maison hantée : manoir de travers, arbre mort, tombes, chauves-souris
+static func _haunted() -> float:
+	var fv := face_visible(Vector2i(0, 1))
+	var ground := [lp(0, 0), lp(_w, 0), lp(_w, _dp), lp(0, _dp)]
+	poly(ground, Color("4b5320"))
+	# Tombes et arbre mort à l'avant gauche : derrière si la façade est cachée
+	if not fv:
+		_haunted_yard()
+	var a0 := 0.4
+	var b0 := 0.3
+	var a1 := _w - 0.5
+	var b1 := _dp - 0.9
+	var wh := 34.0
+	var wall := _d.color
+	box(a0, b0, a1, b1, 0, wh, wall)
+	# Planches
+	for i in range(1, 6):
+		var hh := i * wh / 6.0
+		if fv:
+			line(lp(a0, b1, hh), lp(a1, b1, hh), wall.darkened(0.35), 1.0)
+		if face_visible(Vector2i(1, 0)):
+			line(lp(a1, b0, hh), lp(a1, b1, hh), wall.darkened(0.55), 1.0)
+	var flick := func(k: int) -> Color:
+		if not _on:
+			return Color("2d3436")
+		return Color("f9e79f") if fmod(_t * 1.7 + k * 1.3, 2.0) < 1.1 else Color("6c5ce7")
+	if fv:
+		var dm := (a0 + a1) * 0.5
+		# Porte en ogive
+		poly([lp(dm - 0.2, b1 + 0.01, 0), lp(dm + 0.2, b1 + 0.01, 0), lp(dm + 0.2, b1 + 0.01, 13), lp(dm, b1 + 0.01, 18), lp(dm - 0.2, b1 + 0.01, 13)], Color("1e1e1e"))
+		box(dm - 0.3, b1, dm + 0.3, b1 + 0.2, 0, 2, Color("636e72"), false)
+		for k in 3:
+			var aa := lerpf(a0 + 0.2, a1 - 0.45, k / 2.0)
+			if absf(aa + 0.12 - dm) < 0.3:
+				continue
+			var gc: Color = flick.call(k)
+			window_b(b1 + 0.01, aa, 18, 0.24, 9, gc)
+			window_b(b1 + 0.01, aa, 5, 0.24, 7, gc.darkened(0.3))
+			# Planche clouée en travers
+			line(lp(aa - 0.04, b1 + 0.02, 6), lp(aa + 0.28, b1 + 0.02, 11), Color("8d6e63"), 2.0)
+	if face_visible(Vector2i(1, 0)):
+		var gc2: Color = flick.call(5)
+		window_a(a1 + 0.01, (b0 + b1) * 0.5 - 0.15, 18, 0.3, 9, gc2)
+	# Toit pentu de travers + tour avec flèche
+	gable(a0 - 0.1, b0 - 0.1, a1 + 0.1, b1 + 0.1, wh, wh + 26, _d.accent.darkened(0.45))
+	var ta := a1 - 0.05
+	var tb := b0 + 0.35
+	cylinder(ta, tb, 0.32, 0, wh + 22, wall.lightened(0.05))
+	var tg: Color = flick.call(7)
+	dot(lp(ta, tb, wh + 12) + Vector2(-2, 0), 2.5, tg)
+	cone(ta, tb, 0.4, wh + 22, wh + 52, _d.accent.darkened(0.35), _d.accent.darkened(0.5), 0.0, 8)
+	if fv:
+		_haunted_yard()
+	# Chauves-souris qui tournent autour de la tour
+	if _on:
+		for k in 3:
+			var ang := _t * 1.3 + k * TAU / 3.0
+			var bp := lp(ta, tb, wh + 40 + sin(_t * 3.0 + k) * 4.0) + Vector2(cos(ang) * 22.0, sin(ang) * 8.0)
+			var flap := 3.0 * sin(_t * 14.0 + k)
+			poly([bp, bp + Vector2(-6, -2 - flap), bp + Vector2(-3, 1)], Color("1e1e1e"))
+			poly([bp, bp + Vector2(6, -2 - flap), bp + Vector2(3, 1)], Color("1e1e1e"))
+			dot(bp, 1.4, Color("1e1e1e"))
+	# Brume au sol
+	for k in 3:
+		var fx := fmod(_t * 0.15 + k * 0.33, 1.0)
+		dot(lp(0.3 + fx * (_w - 0.6), _dp - 0.3, 2), 7.0, Color(1, 1, 1, 0.12))
+	return wh + 56.0
+
+
+static func _haunted_yard() -> void:
+	# Arbre mort (coin avant gauche)
+	var root := lp(0.25, _dp - 0.3, 0)
+	line(root, root + Vector2(1, -26), Color("3e2723"), 3.0)
+	line(root + Vector2(1, -16), root + Vector2(-9, -26), Color("3e2723"), 2.0)
+	line(root + Vector2(1, -22), root + Vector2(9, -34), Color("3e2723"), 1.8)
+	line(root + Vector2(-5, -22), root + Vector2(-7, -31), Color("3e2723"), 1.2)
+	line(root + Vector2(6, -30), root + Vector2(12, -31), Color("3e2723"), 1.2)
+	# Tombes
+	for k in 3:
+		var g := lp(0.8 + k * 0.55, _dp - 0.35 + (k % 2) * 0.12, 0)
+		_ci.draw_rect(Rect2(g + Vector2(-3, -8), Vector2(6, 8)), c(Color("95a5a6")))
+		_ci.draw_circle(g + Vector2(0, -8), 3.0, c(Color("95a5a6")))
+		line(g + Vector2(-1.5, -6), g + Vector2(1.5, -6), Color("636e72"), 0.8)
+	# Grille en fer forgé le long de l'avant
+	for i in 13:
+		var a := lerpf(0.1, _w - 0.1, i / 12.0)
+		line(lp(a, _dp - 0.05, 0), lp(a, _dp - 0.05, 9), Color("2d3436"), 1.0)
+	line(lp(0.1, _dp - 0.05, 7), lp(_w - 0.1, _dp - 0.05, 7), Color("2d3436"), 1.0)
 
 
 static func _flume() -> float:
@@ -750,9 +916,17 @@ static func _coaster(loop: bool) -> float:
 	var mb := 0.35
 	for i in n:
 		var a := float(i) / n * TAU
-		var la := _w * 0.5 + cos(a) * (_w * 0.5 - ma)
-		var lb := _dp * 0.5 + sin(a) * (_dp * 0.5 - mb)
+		var rr := 1.0
 		var h := 9.0 + maxf(0.0, sin(a * 2.0 + 0.6)) * 34.0 * h_scale + maxf(0.0, sin(a * 3.0 - 1.0)) * 14.0 * h_scale
+		if _d.id == &"wild_mouse":
+			# Virages en épingle : tracé en fleur, plateau surélevé
+			rr = 1.0 - 0.22 * (0.5 + 0.5 * cos(a * 4.0))
+			h = 9.0 + clampf(sin(a + 0.3) * 2.5, 0.0, 1.0) * 26.0 * h_scale
+		elif _d.id == &"hyper_coaster":
+			# Une seule très grande chute, puis des bosses
+			h = 9.0 + pow(maxf(0.0, sin(a + 0.5)), 3.0) * 48.0 * h_scale + maxf(0.0, sin(a * 4.0 + 1.0)) * 8.0 * h_scale
+		var la := _w * 0.5 + cos(a) * (_w * 0.5 - ma) * rr
+		var lb := _dp * 0.5 + sin(a) * (_dp * 0.5 - mb) * rr
 		pts.append(Vector2(la, lb))
 		hs.append(h)
 	# Supports en treillis
@@ -775,10 +949,12 @@ static func _coaster(loop: bool) -> float:
 		var q := pts[i % n]
 		rail.append(lp(q.x, q.y, hs[i % n]))
 		rail2.append(lp(q.x, q.y, hs[i % n] + 3.5))
+	# Poutre colorée + traverses + deux rails en acier
+	_ci.draw_polyline(rail, c(_d.color.darkened(0.3)), 4.0, true)
 	for i in range(0, n, 2):
-		line(rail[i], rail2[i], _d.color.darkened(0.4), 1.5)
-	_ci.draw_polyline(rail, c(_d.color.darkened(0.25)), 3.0, true)
-	_ci.draw_polyline(rail2, c(_d.color), 2.5, true)
+		line(rail[i], rail2[i], _d.color.darkened(0.45), 1.5)
+	_ci.draw_polyline(rail2, c(Color("7f8c8d")), 2.5, true)
+	_ci.draw_polyline(rail2, c(Color("ecf0f1")), 1.0, true)
 	var top := 0.0
 	for h in hs:
 		top = maxf(top, h)
@@ -798,8 +974,19 @@ static func _coaster(loop: bool) -> float:
 		_ci.draw_polyline(ring_pts, c(_d.color.lightened(0.1)), 2.5, true)
 		top = maxf(top, 9 + 2 * R)
 	# Gare sur la façade
-	box(_w * 0.5 - 0.5, _dp - 0.75, _w * 0.5 + 0.5, _dp - 0.1, 0, 12, Color("dfe6e9"))
-	gable(_w * 0.5 - 0.6, _dp - 0.85, _w * 0.5 + 0.6, _dp, 12, 21, _d.color)
+	var sa := _w * 0.5
+	box(sa - 0.6, _dp - 0.75, sa + 0.6, _dp - 0.1, 0, 4, Color("bdc3c7"))
+	box(sa - 0.45, _dp - 0.7, sa + 0.45, _dp - 0.45, 4, 13, Color("dfe6e9"))
+	if face_visible(Vector2i(0, 1)):
+		face_b(_dp - 0.45 + 0.01, sa - 0.4, sa + 0.4, 6, 11, Color("a8e6ef"))
+	for s in [-0.55, 0.55]:
+		line(lp(sa + s, _dp - 0.15, 4), lp(sa + s, _dp - 0.15, 14), Color("7f8c8d"), 1.5)
+	box(sa - 0.65, _dp - 0.85, sa + 0.65, _dp, 14, 17, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		for k in 6:
+			if k % 2 == 0:
+				face_b(_dp + 0.005, sa - 0.65 + k * 0.2167, sa - 0.65 + (k + 1) * 0.2167, 14, 17, _d.accent)
+	gable(sa - 0.6, _dp - 0.85, sa + 0.6, _dp, 17, 24, _d.color)
 	sign_board(lp(_w * 0.5, _dp - 0.4, 30), 12)
 	# Train
 	var pos := (_t * 0.1) if _on else 0.22
@@ -811,14 +998,76 @@ static func _coaster(loop: bool) -> float:
 		var q := pts[i0].lerp(pts[i1], w)
 		var h := lerpf(hs[i0], hs[i1], w)
 		var col := _d.accent if k == 0 else _d.accent.darkened(0.12)
-		var at := lp(q.x, q.y, h + 10)
-		_ci.draw_rect(Rect2(at + Vector2(-5, -2), Vector2(10, 7)), c(col))
-		_ci.draw_rect(Rect2(at + Vector2(-5, 3), Vector2(10, 2)), c(col.darkened(0.4)))
-		person(at, [Color("ff7675"), Color("74b9ff")][k % 2])
+		var at := lp(q.x, q.y, h + 9)
+		var nq := pts[i1]
+		var dir := (lp(nq.x, nq.y, hs[i1]) - lp(q.x, q.y, h)).normalized()
+		if dir == Vector2.ZERO:
+			dir = Vector2.RIGHT
+		# Caisse, siège sombre, passager ; nez arrondi sur la voiture de tête
+		_ci.draw_rect(Rect2(at + Vector2(-5, -1), Vector2(10, 6)), c(col))
+		_ci.draw_rect(Rect2(at + Vector2(-5, 4), Vector2(10, 1.5)), c(Color("2d3436")))
+		_ci.draw_rect(Rect2(at + Vector2(-3, -3), Vector2(6, 2.5)), c(Color("2d3436")))
+		if k == 0:
+			dot(at + Vector2(dir.x * 5.0, 2 + dir.y * 3.0), 3.2, col.lightened(0.1))
+			dot(at + Vector2(dir.x * 6.5, 1.5 + dir.y * 3.0), 1.0, Color("fff59d"))
+		person(at + Vector2(0, -1), [Color("ff7675"), Color("74b9ff")][k % 2])
 	return top + 14.0
 
 
+## Catapulte : deux pylônes en treillis, élastiques en V, pod sphérique propulsé
+static func _catapult() -> float:
+	plaza()
+	var ca := _w * 0.5
+	var cb := _dp * 0.5
+	var H := 120.0
+	box(ca - 0.45, cb - 0.45, ca + 0.45, cb + 0.45, 0, 5, Color("b2bec3"))
+	fence(6.0, _d.accent)
+	# Pylônes le long de l'axe a, de l'arrière vers l'avant
+	var feet := [Vector2(0.35, cb), Vector2(_w - 0.35, cb)]
+	feet.sort_custom(func(x, y): return lw(x.x, x.y).x + lw(x.x, x.y).y < lw(y.x, y.y).x + lw(y.x, y.y).y)
+	var tops := []
+	for q: Vector2 in feet:
+		var base := lp(q.x, q.y, 0)
+		var lean := (lp(ca, cb, 0) - base) * 0.25
+		var tip := base + lean + Vector2(0, -H)
+		tops.append(tip)
+		for s in [-3.5, 3.5]:
+			line(base + Vector2(s, 0), tip + Vector2(s * 0.5, 0), _d.color.darkened(0.2), 2.5)
+		var steps := 12
+		for k in steps:
+			var p0 := base.lerp(tip, float(k) / steps)
+			var p1 := base.lerp(tip, float(k + 1) / steps)
+			var w0 := lerpf(3.5, 1.75, float(k) / steps)
+			var w1 := lerpf(3.5, 1.75, float(k + 1) / steps)
+			line(p0 + Vector2(-w0, 0), p1 + Vector2(w1, 0), _d.color, 1.0)
+		dot(tip + Vector2(0, -3), 2.5, Color("ff7675") if fmod(_t, 1.0) < 0.5 else Color("ffeaa7"))
+	# Pod : au repos dans son berceau ; en marche, tiré puis propulsé et qui rebondit
+	var ph := fmod(_t * 0.25, 1.0) if _on else 0.0
+	var ride_h := 10.0
+	if _on:
+		if ph < 0.15:
+			ride_h = 10.0
+		else:
+			var k := (ph - 0.15) / 0.85
+			ride_h = 10.0 + (H - 30.0) * absf(sin(k * PI * 2.5)) * exp(-k * 2.2)
+	var pod := lp(ca, cb, ride_h + 9)
+	var t0: Vector2 = tops[0]
+	var t1: Vector2 = tops[1]
+	line(t0, pod, Color("2d3436"), 1.2)
+	line(t1, pod, Color("2d3436"), 1.2)
+	# Berceau de départ
+	cylinder(ca, cb, 0.3, 5, 9, Color("636e72"))
+	_ci.draw_circle(pod, 10.0, c(_d.accent.darkened(0.3)))
+	_ci.draw_circle(pod, 9.0, c(_d.accent))
+	_ci.draw_rect(Rect2(pod + Vector2(-6, -3), Vector2(12, 5)), c(Color("dff9fb")))
+	person(pod + Vector2(-2.5, 2), Color("fdcb6e"))
+	person(pod + Vector2(2.5, 2), Color("74b9ff"))
+	_ci.draw_circle(pod + Vector2(-3, -5), 2.0, c(Color(1, 1, 1, 0.5)))
+	return H + 12.0
+
 static func _tower() -> float:
+	if _d.id == &"catapult":
+		return _catapult()
 	plaza()
 	var ca := _w * 0.5
 	var cb := _dp * 0.5
@@ -993,41 +1242,931 @@ static func _stall() -> float:
 	var b0 := 0.15
 	var a1 := _w - 0.15
 	var b1 := _dp - 0.2
+	var fv := face_visible(Vector2i(0, 1))
+	if not fv:
+		_stall_extra(a0, b0, a1, b1) # derrière le stand : dessiné avant lui
 	box(a0, b0, a1, b1, 0, 14, _d.color.lightened(0.2))
-	if face_visible(Vector2i(0, 1)):
+	if fv:
 		# Panneau du comptoir à rayures + produits sur le comptoir
 		for i in int((a1 - a0) / 0.1):
 			var aa := a0 + i * 0.1
 			face_b(b1, aa, aa + 0.05, 1, 12, _d.color.darkened(0.15))
 		box(a0 - 0.02, b1 - 0.12, a1 + 0.02, b1 + 0.04, 13, 15, Color("ecf0f1"))
-		for i in int(_w * 3):
-			dot(lp(a0 + 0.15 + i * 0.28, b1 - 0.04, 17), 2.0, [_d.accent, Color("fdcb6e"), Color("ff7675")][i % 3])
+		_stall_goods(a0, a1, b1 - 0.04, 15.0)
 	if face_visible(Vector2i(1, 0)):
 		# Ardoise du menu sur le côté
 		face_a(a1 + 0.01, b0 + 0.2, b0 + 0.55, 4, 12, Color("2d3436"))
 		for k in 3:
 			line(lp(a1 + 0.01, b0 + 0.25, 10 - k * 2), lp(a1 + 0.01, b0 + 0.5, 10 - k * 2), Color.WHITE, 0.7)
 	# Poteaux + auvent rayé à festons
-	line(lp(a0 + 0.04, b1 + 0.15, 0), lp(a0 + 0.04, b1 + 0.15, 28), Color("dfe6e9"), 1.5)
-	line(lp(a1 - 0.04, b1 + 0.15, 0), lp(a1 - 0.04, b1 + 0.15, 28), Color("dfe6e9"), 1.5)
+	line(lp(a0 + 0.04, b1 + 0.15, 0), lp(a0 + 0.04, b1 + 0.15, 32), Color("dfe6e9"), 1.5)
+	line(lp(a1 - 0.04, b1 + 0.15, 0), lp(a1 - 0.04, b1 + 0.15, 32), Color("dfe6e9"), 1.5)
+	# Rayures : couleur d'accent, ou couleur principale si l'accent est blanc
+	var stripe := _d.accent if _d.accent.get_luminance() < 0.85 else _d.color
 	var n := int(_w * 5)
 	for i in n:
 		var a := a0 - 0.05 + (a1 - a0 + 0.1) * i / n
 		var b := a0 - 0.05 + (a1 - a0 + 0.1) * (i + 1) / n
-		var col := _d.accent if i % 2 == 0 else Color.WHITE
-		poly([lp(a, b0, 33), lp(b, b0, 33), lp(b, b1 + 0.3, 25), lp(a, b1 + 0.3, 25)], col)
+		var col := stripe if i % 2 == 0 else Color.WHITE
+		poly([lp(a, b0, 37), lp(b, b0, 37), lp(b, b1 + 0.3, 29), lp(a, b1 + 0.3, 29)], col)
 		if face_visible(Vector2i(0, 1)):
-			var m := lp((a + b) * 0.5, b1 + 0.3, 25)
+			var m := lp((a + b) * 0.5, b1 + 0.3, 29)
 			_ci.draw_circle(m + Vector2(0, 1), 2.6, c(col.darkened(0.1)))
 	# Enseigne sur mât
-	var sp := lp(_w * 0.5, b0 + 0.2, 33)
+	var sp := lp(_w * 0.5, b0 + 0.2, 37)
 	line(sp, sp + Vector2(0, -8), Color("7f8c8d"), 1.5)
 	sign_board(sp + Vector2(0, -16), 13)
-	return 52.0
+	if fv:
+		_stall_extra(a0, b0, a1, b1)
+	_stall_top(a0, b0, a1, b1)
+	return 56.0
 
 
+## Produits posés sur le comptoir (le long de a, à la profondeur b, hauteur h)
+static func _stall_goods(a0: float, a1: float, b: float, h: float) -> void:
+	var count := int(_w * 3)
+	for i in count:
+		var a := lerpf(a0 + 0.1, a1 - 0.1, (i + 0.5) / count)
+		var q := lp(a, b, h)
+		match _d.id:
+			&"hotdog":
+				if i == 1:
+					_ci.draw_rect(Rect2(q + Vector2(-4, -6), Vector2(3, 6)), c(Color("e74c3c")))
+					_ci.draw_rect(Rect2(q + Vector2(1, -6), Vector2(3, 6)), c(Color("f9ca24")))
+				else:
+					_ci.draw_rect(Rect2(q + Vector2(-4.5, -3), Vector2(9, 3)), c(Color("e1a95f")))
+					_ci.draw_rect(Rect2(q + Vector2(-5.5, -4.2), Vector2(11, 2)), c(Color("b33939")))
+					line(q + Vector2(-3.5, -4.5), q + Vector2(3.5, -4.5), Color("f9ca24"), 0.8)
+			&"pizza":
+				if i == 1:
+					for k in 3:
+						_ci.draw_rect(Rect2(q + Vector2(-5, -2 - k * 2.2), Vector2(10, 2)), c(Color("fdfdfd").darkened(k * 0.06)))
+				else:
+					_ci.draw_colored_polygon(ellipse(a, b, 0.12, h + 0.5), c(Color("e1a95f")))
+					_ci.draw_colored_polygon(ellipse(a, b, 0.095, h + 0.7), c(Color("d35400")))
+					for k in 3:
+						dot(q + Vector2(-2.5 + k * 2.5, -0.5 + (k % 2) * 1.2), 0.9, Color("f9ca24") if k != 1 else Color("8e2c1f"))
+			&"icecream":
+				var scoop: Color = [Color("ff9ff3"), Color("fdfdfd"), Color("8d6e63"), Color("55efc4")][i % 4]
+				poly([q + Vector2(-2.2, -4), q + Vector2(2.2, -4), q + Vector2(0, 1)], Color("e1a95f"))
+				dot(q + Vector2(0, -5.5), 2.6, scoop)
+			&"crepes":
+				if i % 2 == 0:
+					_ci.draw_colored_polygon(ellipse(a, b, 0.12, h + 0.5), c(Color("f3c98b")))
+					dot(q + Vector2(1, -0.3), 1.0, Color("d4a373"))
+					poly([q + Vector2(-3, -1), q + Vector2(1, -1), q + Vector2(-1, -4)], Color("6d4c41"))
+				else:
+					_ci.draw_rect(Rect2(q + Vector2(-2.5, -6), Vector2(5, 6)), c(Color("5d4037")))
+					_ci.draw_rect(Rect2(q + Vector2(-2.5, -7.5), Vector2(5, 1.8)), c(Color("fdfdfd")))
+			&"drinks":
+				for k in 2:
+					var bc: Color = [Color("e74c3c"), Color("f39c12"), Color("27ae60")][(i + k) % 3]
+					var bq := q + Vector2(-3 + k * 4, 0)
+					_ci.draw_rect(Rect2(bq + Vector2(-1.3, -6), Vector2(2.6, 6)), c(bc))
+					_ci.draw_rect(Rect2(bq + Vector2(-0.7, -8), Vector2(1.4, 2)), c(bc.darkened(0.3)))
+			&"coffee":
+				if i == 0:
+					_ci.draw_rect(Rect2(q + Vector2(-4, -9), Vector2(8, 9)), c(Color("636e72")))
+					_ci.draw_rect(Rect2(q + Vector2(-2, -4), Vector2(4, 1)), c(Color("2d3436")))
+					dot(q + Vector2(2.5, -7.5), 0.8, Color("e74c3c"))
+				else:
+					_ci.draw_rect(Rect2(q + Vector2(-2, -4), Vector2(4, 4)), c(Color("fdfdfd")))
+					_ci.draw_rect(Rect2(q + Vector2(-2, -4.5), Vector2(4, 1)), c(Color("6d4c41")))
+					_ci.draw_arc(q + Vector2(2.4, -2), 1.3, -PI / 2, PI / 2, 5, c(Color("fdfdfd")), 1.0)
+					line(q + Vector2(-0.5, -6), q + Vector2(0.5, -9), Color(1, 1, 1, 0.6), 1.0)
+					line(q + Vector2(0.5, -9), q + Vector2(-0.5, -12), Color(1, 1, 1, 0.4), 1.0)
+			&"smoothie":
+				var fruit: Color = [Color("e84393"), Color("f39c12"), Color("2ecc71")][i % 3]
+				if i % 2 == 0:
+					_ci.draw_rect(Rect2(q + Vector2(-2, -9), Vector2(4, 7)), c(Color(1, 1, 1, 0.6)))
+					_ci.draw_rect(Rect2(q + Vector2(-2, -5), Vector2(4, 3)), c(fruit))
+					_ci.draw_rect(Rect2(q + Vector2(-2.5, -2), Vector2(5, 2)), c(Color("2d3436")))
+				else:
+					dot(q + Vector2(-2, -1.5), 1.8, fruit)
+					dot(q + Vector2(1.5, -1.5), 1.8, Color("f9ca24"))
+					dot(q + Vector2(0, -3.5), 1.8, Color("e74c3c"))
+			&"balloons":
+				_ci.draw_rect(Rect2(q + Vector2(-2, -8), Vector2(4, 8)), c(Color("95a5a6")))
+				dot(q + Vector2(0, -8), 1.2, Color("7f8c8d"))
+			&"souvenirs":
+				var sc: Color = [_d.color, Color("0984e3"), Color("f9ca24")][i % 3]
+				if i % 2 == 0:
+					dot(q + Vector2(0, -3), 3.0, Color("b9773e")) # peluche
+					dot(q + Vector2(0, -7), 2.2, Color("b9773e"))
+					dot(q + Vector2(-1.8, -8.8), 1.0, Color("b9773e"))
+					dot(q + Vector2(1.8, -8.8), 1.0, Color("b9773e"))
+				else:
+					_ci.draw_rect(Rect2(q + Vector2(-2.5, -5), Vector2(5, 5)), c(sc))
+					_ci.draw_arc(q + Vector2(2.8, -2.5), 1.4, -PI / 2, PI / 2, 5, c(sc), 1.0)
+			&"candy":
+				if i == 1:
+					dot(q + Vector2(0, -9), 3.6, Color("ffcce7"))
+					dot(q + Vector2(-2, -7.5), 2.6, Color("ff9ff3"))
+					line(q + Vector2(0, -6), q, Color("fdfdfd"), 1.0)
+				else:
+					_ci.draw_rect(Rect2(q + Vector2(-3, -8), Vector2(6, 8)), c(Color(1, 1, 1, 0.45)))
+					for k in 4:
+						dot(q + Vector2(-1.5 + (k % 2) * 3, -2 - (k >> 1) * 3), 1.1, [Color("e74c3c"), Color("f9ca24"), Color("0984e3"), Color("2ecc71")][(k + i) % 4])
+			&"photo":
+				_ci.draw_rect(Rect2(q + Vector2(-3, -6), Vector2(6, 6)), c(Color("fdfdfd")))
+				_ci.draw_rect(Rect2(q + Vector2(-2.2, -5.2), Vector2(4.4, 3)), c(Color("74b9ff")))
+				_ci.draw_rect(Rect2(q + Vector2(-2.2, -2.6), Vector2(4.4, 1.2)), c(Color("6ab04c")))
+			_:
+				dot(lp(a, b, h + 2), 2.0, [_d.accent, Color("fdcb6e"), Color("ff7675")][i % 3])
+
+
+## Élément signature posé au sol devant le stand (coin avant droit)
+static func _stall_extra(a0: float, b0: float, a1: float, b1: float) -> void:
+	var g := lp(a1 + 0.05, b1 + 0.12, 0)
+	match _d.id:
+		&"icecream":
+			# Cornet géant sur socle
+			_ci.draw_rect(Rect2(g + Vector2(-4, -3), Vector2(8, 3)), c(Color("b2bec3")))
+			poly([g + Vector2(-6, -18), g + Vector2(6, -18), g + Vector2(0, -3)], Color("e1a95f"))
+			line(g + Vector2(-4, -15), g + Vector2(2, -6), Color("c68642"), 1.0)
+			line(g + Vector2(4, -15), g + Vector2(-2, -6), Color("c68642"), 1.0)
+			dot(g + Vector2(0, -21), 6.0, _d.accent)
+			dot(g + Vector2(0, -27), 4.8, Color("fdfdfd"))
+			dot(g + Vector2(-1.5, -29), 1.6, Color(1, 1, 1, 0.8))
+			dot(g + Vector2(1, -32), 1.6, Color("e74c3c"))
+		&"candy":
+			# Sucette géante
+			line(g, g + Vector2(0, -26), Color("fdfdfd"), 2.0)
+			dot(g + Vector2(0, -32), 7.5, _d.color)
+			for k in 3:
+				_ci.draw_arc(g + Vector2(0, -32), 1.8 + k * 2.0, k * 1.2, k * 1.2 + PI * 1.3, 8, c(Color("fdfdfd")), 1.2)
+		&"photo":
+			# Appareil photo sur trépied
+			var top := g + Vector2(0, -16)
+			for s in [-4.0, 0.5, 4.0]:
+				line(top, g + Vector2(s, 0), Color("2d3436"), 1.0)
+			_ci.draw_rect(Rect2(top + Vector2(-5, -6), Vector2(10, 6)), c(Color("2d3436")))
+			_ci.draw_rect(Rect2(top + Vector2(-3, -8), Vector2(4, 2)), c(Color("2d3436")))
+			dot(top + Vector2(1, -3), 2.3, Color("636e72"))
+			dot(top + Vector2(1, -3), 1.2, Color("74b9ff"))
+			dot(top + Vector2(-3.5, -4.5), 0.9, Color("fdfdfd"))
+		&"coffee":
+			# Chevalet ardoise
+			poly([g + Vector2(-4, 0), g + Vector2(-2, -12), g + Vector2(2, -12), g + Vector2(4, 0)], Color("6d4c41"))
+			poly([g + Vector2(-3, -1), g + Vector2(-1.7, -11), g + Vector2(1.7, -11), g + Vector2(3, -1)], Color("2d3436"))
+			for k in 3:
+				line(g + Vector2(-1.5, -9 + k * 2.5), g + Vector2(1.5, -9 + k * 2.5), Color("fdfdfd"), 0.7)
+		&"drinks":
+			# Glacière remplie de bouteilles
+			var ga := a1 + 0.05
+			var gb := b1 + 0.12
+			cylinder(ga, gb, 0.13, 0, 8, Color("0984e3"))
+			disc(ga, gb, 0.1, 8, Color("dff9fb"))
+			for k in 3:
+				var bq := lp(ga, gb, 8) + Vector2(-2.5 + k * 2.5, 0)
+				_ci.draw_rect(Rect2(bq + Vector2(-0.8, -4), Vector2(1.6, 4)), c([Color("e74c3c"), Color("f39c12"), Color("27ae60")][k]))
+		&"hotdog":
+			# Roues de charrette sur le côté
+			for s in [[a1 + 0.01, Vector2i(1, 0)], [a0 - 0.01, Vector2i(-1, 0)]]:
+				var n: Vector2i = s[1]
+				if face_visible(n):
+					var w := lp(s[0], b1 - 0.14, 5)
+					_ci.draw_circle(w, 5.0, c(Color("2d3436")))
+					_ci.draw_circle(w, 3.4, c(Color("e74c3c")))
+					_ci.draw_circle(w, 1.2, c(Color("2d3436")))
+		&"crepes":
+			# Crêpe géante pliée sur un mât
+			line(g, g + Vector2(0, -16), Color("7f8c8d"), 1.5)
+			poly([g + Vector2(-8, -16), g + Vector2(8, -16), g + Vector2(0, -30)], Color("f3c98b"))
+			poly([g + Vector2(-8, -16), g + Vector2(0, -16), g + Vector2(-4, -23)], Color("e1a95f"))
+			line(g + Vector2(-4, -21), g + Vector2(4, -24), Color("6d4c41"), 1.5)
+			line(g + Vector2(-2, -18), g + Vector2(5, -20), Color("6d4c41"), 1.5)
+		&"smoothie":
+			# Cageot de fruits
+			box(a1 - 0.25, b1 + 0.03, a1 + 0.05, b1 + 0.22, 0, 5, Color("c8a27a"), false)
+			for k in 4:
+				dot(lp(a1 - 0.2 + k * 0.07, b1 + 0.12, 6), 1.8, [Color("f39c12"), Color("f9ca24"), Color("e74c3c"), Color("2ecc71")][k])
+
+
+## Ce qui dépasse au-dessus de l'auvent (toujours visible)
+static func _stall_top(a0: float, b0: float, a1: float, b1: float) -> void:
+	match _d.id:
+		&"balloons":
+			# Grappe de ballons qui flottent au-dessus du stand
+			var anchor := lp(a1 - 0.1, (b0 + b1) * 0.5, 34)
+			var cols := [Color("e74c3c"), Color("74b9ff"), Color("f9ca24"), Color("2ecc71"), Color("e84393"), Color("a29bfe"), Color("ff7675")]
+			var offs := [Vector2(1, -34), Vector2(10, -40), Vector2(19, -35), Vector2(6, -28), Vector2(16, -27), Vector2(-3, -26), Vector2(23, -28)]
+			for k in 7:
+				var o: Vector2 = offs[k]
+				var sway := sin(_t * 1.5 + k) * 1.5
+				var bp := anchor + o + Vector2(sway, 0)
+				line(anchor, bp + Vector2(0, 5), Color(1, 1, 1, 0.7), 0.6)
+				var col: Color = cols[k]
+				_ci.draw_circle(bp, 5.0, c(col))
+				_ci.draw_circle(bp + Vector2(-1.6, -1.8), 1.4, c(col.lightened(0.5)))
+				poly([bp + Vector2(-1, 4.5), bp + Vector2(1, 4.5), bp + Vector2(0, 6)], col.darkened(0.2))
+		&"souvenirs":
+			# Guirlande de fanions sous l'auvent
+			if face_visible(Vector2i(0, 1)):
+				var n := 6
+				for k in n:
+					var x0 := lerpf(a0, a1, float(k) / n)
+					var x1 := lerpf(a0, a1, float(k + 1) / n)
+					var p0 := lp(x0, b1 + 0.28, 27)
+					var p1 := lp(x1, b1 + 0.28, 27)
+					poly([p0, p1, (p0 + p1) * 0.5 + Vector2(0, 5)], [Color("e74c3c"), Color("0984e3"), Color("f9ca24")][k % 3])
+		&"pizza":
+			# Cheminée du four à bois, qui fume
+			var ca := a1 - 0.15
+			var cb := b0 + 0.15
+			box(ca - 0.07, cb - 0.07, ca + 0.07, cb + 0.07, 36, 46, Color("a0522d"))
+			for k in 3:
+				var ph := fmod(_t * 0.6 + k * 0.33, 1.0)
+				dot(lp(ca, cb, 48 + ph * 12) + Vector2(ph * 5, 0), 2.0 + ph * 2.5, Color(0.9, 0.9, 0.9, 0.6 - ph * 0.5))
+
+## Bâtiments "house" : chaque commerce a sa propre identité (par _d.id)
 static func _house() -> float:
 	plaza()
+	match _d.id:
+		&"burger": return _burger()
+		&"restaurant": return _restaurant()
+		&"food_court": return _food_court()
+		&"gastro": return _gastro()
+		&"lounge": return _lounge()
+		&"mega_drinks": return _mega_drinks()
+		&"toy_store": return _toy_store()
+		&"official_store": return _official_store()
+		&"mall": return _mall()
+		&"toilets": return _toilets()
+		&"restrooms": return _restrooms()
+		&"first_aid": return _first_aid()
+	return _house_classic()
+
+
+# --- Outils communs aux bâtiments ---------------------------------------------------
+
+## Murs + soubassement
+static func walls(a0: float, b0: float, a1: float, b1: float, h: float, col: Color) -> void:
+	box(a0, b0, a1, b1, 0, h, col)
+	box(a0 - 0.02, b0 - 0.02, a1 + 0.02, b1 + 0.02, 0, 3, col.darkened(0.35), false)
+
+
+## Toit plat : acrotère (rebord) et gravier
+static func flat_roof(a0: float, b0: float, a1: float, b1: float, h: float, col: Color, rim := 3.0) -> void:
+	box(a0, b0, a1, b1, h, h + rim, col)
+	var k := 0.07
+	poly([lp(a0 + k, b0 + k, h + rim), lp(a1 - k, b0 + k, h + rim), lp(a1 - k, b1 - k, h + rim), lp(a0 + k, b1 - k, h + rim)], Color("a4abb0"))
+
+
+## Toit monopente, haut côté arrière (b0), bas côté façade (b1)
+static func shed_roof(a0: float, b0: float, a1: float, b1: float, h: float, rise: float, wall_col: Color, roof_col: Color) -> void:
+	if face_visible(Vector2i(0, -1)):
+		face_b(b0, a0, a1, h, h + rise, wall_col.darkened(face_dark(Vector2i(0, -1))))
+	for s in [[a0, Vector2i(-1, 0)], [a1, Vector2i(1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			var aa: float = s[0]
+			poly([lp(aa, b0, h), lp(aa, b1, h), lp(aa, b0, h + rise)], wall_col.darkened(face_dark(n)))
+	var o := 0.07
+	var roof := [lp(a0 - o, b0 - o, h + rise + 0.6), lp(a1 + o, b0 - o, h + rise + 0.6), lp(a1 + o, b1 + o + 0.05, h - 1.5), lp(a0 - o, b1 + o + 0.05, h - 1.5)]
+	poly(roof, roof_col)
+	for k in range(1, 3):
+		var bb := lerpf(b0 - o, b1 + o + 0.05, k / 3.0)
+		var hh := lerpf(h + rise + 0.6, h - 1.5, k / 3.0)
+		line(lp(a0 - o, bb, hh), lp(a1 + o, bb, hh), roof_col.darkened(0.2), 1.0)
+	outline(roof, roof_col.darkened(0.45), 1.0)
+
+
+## Porte sur la façade b (centrée en am), avec encadrement et marche
+static func door_b(b: float, am: float, w := 0.32, hh := 13.0, col := Color("6d4c41"), glass := false) -> void:
+	face_b(b + 0.01, am - w * 0.5 - 0.04, am + w * 0.5 + 0.04, 0, hh + 2, Color("fdfdfd"))
+	face_b(b + 0.02, am - w * 0.5, am + w * 0.5, 0, hh, col)
+	if glass:
+		face_b(b + 0.025, am - w * 0.5 + 0.04, am + w * 0.5 - 0.04, 2, hh - 2, Color("c7ecee"))
+	line(lp(am, b + 0.03, 0), lp(am, b + 0.03, hh), col.darkened(0.35), 1.0)
+	box(am - w * 0.5 - 0.06, b, am + w * 0.5 + 0.06, b + 0.15, 0, 1.5, Color("bdc3c7"), false)
+
+
+## Grande vitrine sur la façade b, de a0 à a1, avec montants et reflet
+static func shopfront_b(b: float, a0: float, a1: float, h0: float, h1: float, glass := Color("a8e6ef"), mull := 0.35) -> void:
+	face_b(b + 0.01, a0 - 0.03, a1 + 0.03, h0 - 1.5, h1 + 1.5, Color("fdfdfd"))
+	face_b(b + 0.015, a0, a1, h0, h1, glass)
+	poly([lp(a0 + 0.04, b + 0.02, h1 - 1), lp(a0 + 0.16, b + 0.02, h1 - 1), lp(a0 + 0.04, b + 0.02, h0 + 2)], Color(1, 1, 1, 0.3))
+	var n := maxi(1, int((a1 - a0) / mull))
+	for i in range(1, n):
+		var a := lerpf(a0, a1, float(i) / n)
+		line(lp(a, b + 0.02, h0), lp(a, b + 0.02, h1), Color("fdfdfd"), 1.0)
+
+
+## Auvent rayé à festons sur la façade b, accroché à h, qui avance de depth
+static func awning_b(b: float, a0: float, a1: float, h: float, depth: float, col: Color, col2 := Color.WHITE, n := 0) -> void:
+	if n <= 0:
+		n = maxi(2, int((a1 - a0) * 6))
+	for i in n:
+		var x0 := lerpf(a0, a1, float(i) / n)
+		var x1 := lerpf(a0, a1, float(i + 1) / n)
+		var cc := col if i % 2 == 0 else col2
+		poly([lp(x0, b, h), lp(x1, b, h), lp(x1, b + depth, h - 5), lp(x0, b + depth, h - 5)], cc)
+		_ci.draw_circle(lp((x0 + x1) * 0.5, b + depth, h - 5) + Vector2(0, 1), 2.3, c(cc.darkened(0.12)))
+	line(lp(a0, b, h), lp(a1, b, h), col.darkened(0.35), 1.0)
+
+
+## Fenêtres régulières sur les côtés visibles
+static func side_windows(a0: float, b0: float, a1: float, b1: float, h0: float, hh := 8.0, glass := Color("74b9ff")) -> void:
+	for s in [[a1 + 0.01, Vector2i(1, 0)], [a0 - 0.01, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if not face_visible(n):
+			continue
+		var aa: float = s[0]
+		for i in int(b1 - b0 + 0.5):
+			var wb := b0 + 0.25 + i
+			if wb + 0.3 > b1:
+				break
+			window_a(aa, wb, h0, 0.3, hh, glass)
+
+
+## Table de terrasse avec chaises et parasol (centre local a, b), posée à h0
+static func parasol(a: float, b: float, col: Color, col2 := Color.WHITE, h := 22.0, h0 := 0.0, guest := Color.TRANSPARENT) -> void:
+	for s in [-1.0, 1.0]:
+		var q := lp(a + s * 0.17, b, h0)
+		_ci.draw_rect(Rect2(q + Vector2(-2, -6), Vector2(4, 6)), c(Color("8d6e63")))
+	if guest.a > 0:
+		person(lp(a - 0.17, b, h0 + 2), guest)
+	line(lp(a, b, h0), lp(a, b, h0 + 6), Color("7f8c8d"), 1.5)
+	disc(a, b, 0.13, h0 + 7, Color("fdfdfd"))
+	line(lp(a, b, h0 + 7), lp(a, b, h0 + h), Color("dfe6e9"), 1.2)
+	var apex := lp(a, b, h0 + h + 6)
+	for i: int in [4, 5, 6, 7, 0, 1, 2, 3]: # pans arrière d'abord
+		var t0 := i * TAU / 8.0
+		var e := ellipse(a, b, 0.34, h0 + h - 2, t0, t0 + TAU / 8.0, 1)
+		var cc: Color = col if i % 2 == 0 else col2
+		poly([apex, e[0], e[1]], cc.darkened(0.3) if i >= 4 else cc.darkened(clampf(cos(t0 + PI / 8) * 0.2, 0.0, 0.2)))
+
+
+## Jardinière avec un buisson rond
+static func planter(a: float, b: float, col := Color("27ae60"), size := 4.5) -> void:
+	box(a - 0.08, b - 0.08, a + 0.08, b + 0.08, 0, 5, Color("a0522d"), false)
+	dot(lp(a, b, 5 + size), size, col)
+	dot(lp(a, b, 6 + size) + Vector2(-size * 0.35, -size * 0.35), size * 0.45, col.lightened(0.25))
+
+
+## Croix (de pharmacie) sur un plan horizontal à la hauteur h
+static func cross_top(a: float, b: float, s: float, h: float, col: Color) -> void:
+	var t := s * 0.34
+	poly([lp(a - s, b - t, h), lp(a + s, b - t, h), lp(a + s, b + t, h), lp(a - s, b + t, h)], col)
+	poly([lp(a - t, b - s, h), lp(a + t, b - s, h), lp(a + t, b + s, h), lp(a - t, b + s, h)], col)
+
+
+## Croix sur la façade b (s en cases le long de a, hauteur proportionnelle)
+static func cross_b(b: float, a: float, h: float, s: float, col: Color) -> void:
+	var px := s * 36.0
+	face_b(b, a - s, a + s, h - px * 0.34, h + px * 0.34, col)
+	face_b(b, a - s * 0.34, a + s * 0.34, h - px, h + px, col)
+
+
+static func cross_a(a: float, b: float, h: float, s: float, col: Color) -> void:
+	var px := s * 36.0
+	face_a(a, b - s, b + s, h - px * 0.34, h + px * 0.34, col)
+	face_a(a, b - s * 0.34, b + s * 0.34, h - px, h + px, col)
+
+
+## Enseigne : sur la façade si on la voit, sinon au sommet du toit
+static func shop_sign(a: float, b_front: float, h_front: float, b_mid: float, h_top: float, size := 15) -> void:
+	if face_visible(Vector2i(0, 1)):
+		sign_board(lp(a, b_front, h_front), size)
+	else:
+		sign_board(lp(a, b_mid, h_top + size * 0.5 + 4), size)
+
+
+## Pictogramme homme / femme (WC) sur la façade b
+static func wc_picto(b: float, a: float, h: float, woman: bool) -> void:
+	var q := lp(a, b, h)
+	dot(q + Vector2(0, -6), 1.4, Color.WHITE)
+	if woman:
+		poly([q + Vector2(0, -4.5), q + Vector2(2.5, 0), q + Vector2(-2.5, 0)], Color.WHITE)
+	else:
+		_ci.draw_rect(Rect2(q + Vector2(-1.5, -4.5), Vector2(3, 4.5)), c(Color.WHITE))
+
+
+# --- Restauration --------------------------------------------------------------------
+
+static func _burger() -> float:
+	var a0 := 0.1
+	var b0 := 0.15
+	var a1 := _w - 0.1
+	var b1 := _dp - 0.22
+	var wh := 22.0
+	walls(a0, b0, a1, b1, wh, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		# Damier rouge et blanc en bas de la façade
+		for i in 10:
+			var aa := a0 + i * (a1 - a0) / 10.0
+			if i % 2 == 0:
+				face_b(b1 + 0.01, aa, aa + (a1 - a0) / 10.0, 3, 6, Color("fdfdfd"))
+		# Comptoir de service, frites et gobelets
+		shopfront_b(b1, a0 + 0.15, a0 + 1.1, 8, 17, Color("ffeaa7"), 0.5)
+		box(a0 + 0.12, b1, a0 + 1.13, b1 + 0.13, 7, 8.5, Color("ecf0f1"), false)
+		for i in 3:
+			var q := lp(a0 + 0.35 + i * 0.3, b1 + 0.07, 8.5)
+			_ci.draw_rect(Rect2(q + Vector2(-2, -5), Vector2(4, 5)), c(Color("e74c3c") if i != 1 else Color("fdfdfd")))
+			for k in 3:
+				line(q + Vector2(-1.5 + k * 1.5, -5), q + Vector2(-1.5 + k * 1.5, -8.5), Color("f9ca24"), 1.0)
+		door_b(b1, a1 - 0.33, 0.3, 13, _d.color.darkened(0.4), true)
+		awning_b(b1, a0 + 0.08, a0 + 1.17, 21, 0.3, _d.accent, Color("fdfdfd"))
+	if face_visible(Vector2i(1, 0)):
+		window_a(a1 + 0.01, b0 + 0.2, 8, 0.32, 8)
+	flat_roof(a0 - 0.04, b0 - 0.04, a1 + 0.04, b1 + 0.04, wh, _d.accent)
+	# Burger géant sur deux pieds : c'est l'enseigne
+	var ca := _w * 0.5
+	var cb := (b0 + b1) * 0.5
+	var h := wh + 3.0
+	for s in [-0.18, 0.18]:
+		line(lp(ca + s, cb, h), lp(ca + s, cb, h + 9), Color("7f8c8d"), 2.0)
+	h += 9.0
+	var bun := Color("e1a95f")
+	cylinder(ca, cb, 0.4, h, h + 4, bun.darkened(0.05))
+	cylinder(ca, cb, 0.44, h + 4, h + 8, Color("6d3b1e"))
+	disc(ca, cb, 0.46, h + 8.5, Color("f9ca24"))
+	for i in 4:
+		var t := 0.4 + i * 0.75
+		dot(ellipse(ca, cb, 0.43, h + 6.5, t, t, 1)[0], 1.8, Color("f9ca24"))
+	for i in 7:
+		var t := i * PI / 6.0
+		dot(ellipse(ca, cb, 0.45, h + 9, t, t, 1)[0], 2.4, Color("6ab04c"))
+	dome(ca, cb, 0.43, h + 10, 9, bun)
+	var top := lp(ca, cb, h + 10)
+	for q in [Vector2(-7, -7), Vector2(2, -13), Vector2(8, -6), Vector2(-1, -4), Vector2(-4, -12)]:
+		dot(top + q, 0.9, Color("fff8e1"))
+	return h + 32.0
+
+
+## Terrasse en bois devant la façade (de b0 à b1) avec tables et parasols
+static func _terrace(b0: float, b1: float, cols: Array, n: int) -> void:
+	box(0.1, b0, _w - 0.1, b1, 0, 2, Color("c8a27a"), false)
+	for k in range(1, 3):
+		var bb := lerpf(b0, b1, k / 3.0)
+		line(lp(0.1, bb, 2), lp(_w - 0.1, bb, 2), Color("a1887f"), 1.0)
+	var items := []
+	for i in n:
+		var a := lerpf(0.55, _w - 0.55, (i + 0.5) / n) if n > 1 else _w * 0.5
+		var q := lw(a, (b0 + b1) * 0.5)
+		items.append([q.x + q.y, a, i])
+	items.sort_custom(func(x, y): return x[0] < y[0])
+	var guests := [Color("74b9ff"), Color("ff7675"), Color("55efc4"), Color("fdcb6e")]
+	for it in items:
+		var i: int = it[2]
+		var a: float = it[1]
+		var col: Color = cols[i % cols.size()]
+		var g: Color = guests[i % 4] if i % 2 == 0 else Color.TRANSPARENT
+		parasol(a, (b0 + b1) * 0.5, col, Color("fdfdfd"), 20.0, 2.0, g)
+
+
+static func _restaurant() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.8
+	var wh := 22.0
+	var fv := face_visible(Vector2i(0, 1))
+	var cols := [_d.color, Color("27ae60")]
+	if not fv:
+		_terrace(b1 + 0.12, _dp - 0.05, cols, 2)
+	walls(a0, b0, a1, b1, wh, Color("fbe0b0"))
+	# Colombages
+	if fv:
+		for k in 5:
+			var aa := lerpf(a0, a1, k / 4.0)
+			face_b(b1 + 0.005, aa - 0.02, aa + 0.02, 3, wh, Color("6d4c41"))
+		face_b(b1 + 0.005, a0, a1, wh - 2, wh, Color("6d4c41"))
+	var dm := (a0 + a1) * 0.5
+	if fv:
+		door_b(b1, dm, 0.32, 14, Color("6d4c41"))
+		window_b(b1 + 0.01, a0 + 0.2, 6, 0.36, 9, Color("ffe08a"))
+		window_b(b1 + 0.01, a1 - 0.56, 6, 0.36, 9, Color("ffe08a"))
+		awning_b(b1, a0 + 0.05, a1 - 0.05, 20, 0.25, _d.color, Color("fdfdfd"))
+	side_windows(a0, b0, a1, b1, 7, 8, Color("ffe08a"))
+	var roof_h := 14.0
+	box(a1 - 0.45, b0 + 0.2, a1 - 0.25, b0 + 0.4, wh, wh + roof_h + 4, Color("8d6e63"))
+	gable(a0 - 0.08, b0 - 0.08, a1 + 0.08, b1 + 0.08, wh, wh + roof_h, Color("c0392b"))
+	if fv:
+		_terrace(b1 + 0.12, _dp - 0.05, cols, 2)
+	shop_sign(dm, b1 + 0.05, wh + 8, (b0 + b1) * 0.5, wh + roof_h)
+	return wh + roof_h + 12.0
+
+
+static func _food_court() -> float:
+	var a0 := 0.15
+	var b0 := 0.15
+	var a1 := _w - 0.15
+	var b1 := _dp - 0.95
+	var wh := 28.0
+	var fv := face_visible(Vector2i(0, 1))
+	var counters := [Color("e74c3c"), _d.accent, Color("f9ca24")]
+	if not fv:
+		_terrace(b1 + 0.15, _dp - 0.05, counters, 3)
+	walls(a0, b0, a1, b1, wh, _d.color)
+	if fv:
+		# Trois comptoirs, chacun sa couleur
+		var seg := (a1 - a0) / 3.0
+		for k in 3:
+			var x0 := a0 + k * seg + 0.12
+			var x1 := x0 + seg - 0.24
+			var col: Color = counters[k]
+			shopfront_b(b1, x0, x1, 7, 16, Color("ffeaa7"), 0.4)
+			box(x0 - 0.03, b1, x1 + 0.03, b1 + 0.12, 6, 7.5, Color("ecf0f1"), false)
+			awning_b(b1, x0 - 0.05, x1 + 0.05, 20, 0.25, col, Color("fdfdfd"), 5)
+			face_b(b1 + 0.01, x0 + 0.1, x1 - 0.1, 21.5, 26, col.darkened(0.1))
+	side_windows(a0, b0, a1, b1, 9, 9)
+	flat_roof(a0 - 0.04, b0 - 0.04, a1 + 0.04, b1 + 0.04, wh, Color("dfe6e9"))
+	# Verrière centrale
+	var ca := _w * 0.5
+	var cb := (b0 + b1) * 0.5
+	cylinder(ca, cb, 0.62, wh + 3, wh + 6, Color("b2bec3"))
+	dome(ca, cb, 0.58, wh + 6, 10, Color("81ecec"))
+	for k in 3:
+		var t := PI * (k + 1) / 4.0
+		var e := ellipse(ca, cb, 0.58, wh + 6, t, t, 1)[0]
+		line(e, lp(ca, cb, wh + 6) + Vector2(0, -RY * 0.58 - 10), Color("fdfdfd"), 1.0)
+	if fv:
+		_terrace(b1 + 0.15, _dp - 0.05, counters, 3)
+	shop_sign(ca, b1 + 0.05, wh + 10, cb, wh + 26)
+	return wh + 30.0
+
+
+static func _gastro() -> float:
+	var a0 := 0.15
+	var b0 := 0.15
+	var a1 := _w - 0.15
+	var b1 := _dp - 0.45
+	var wh := 26.0
+	var dm := (a0 + a1) * 0.5
+	var fv := face_visible(Vector2i(0, 1))
+	if fv:
+		# Tapis rouge jusqu'au chemin
+		poly([lp(dm - 0.22, b1, 0.5), lp(dm + 0.22, b1, 0.5), lp(dm + 0.22, _dp, 0.5), lp(dm - 0.22, _dp, 0.5)], Color("c0392b"))
+	walls(a0, b0, a1, b1, wh, _d.color)
+	var warm := Color("ffd97a")
+	if fv:
+		door_b(b1, dm, 0.36, 16, Color("4b2c20"), true)
+		for aa in [a0 + 0.22, a0 + 0.72, a1 - 0.98, a1 - 0.48]:
+			window_b(b1 + 0.01, aa, 6, 0.26, 13, warm)
+			poly([lp(aa - 0.03, b1 + 0.012, 20.5), lp(aa + 0.29, b1 + 0.012, 20.5), lp(aa + 0.13, b1 + 0.012, 24)], _d.accent)
+		# Marquise dorée sur deux colonnettes
+		for s in [-0.36, 0.36]:
+			line(lp(dm + s, b1 + 0.3, 0), lp(dm + s, b1 + 0.3, 19), _d.accent, 1.5)
+		var mq := [lp(dm - 0.42, b1, 20), lp(dm + 0.42, b1, 20), lp(dm + 0.42, b1 + 0.34, 19), lp(dm - 0.42, b1 + 0.34, 19)]
+		poly(mq, _d.accent)
+		outline(mq, _d.accent.darkened(0.4), 1.0)
+		# Lanternes et topiaires
+		for s in [-0.3, 0.3]:
+			dot(lp(dm + s, b1 + 0.02, 13), 3.5, Color(warm, 0.35))
+			dot(lp(dm + s, b1 + 0.02, 13), 1.5, warm)
+		planter(dm - 0.65, b1 + 0.2, Color("1e7048"), 5.0)
+		planter(dm + 0.65, b1 + 0.2, Color("1e7048"), 5.0)
+	side_windows(a0, b0, a1, b1, 7, 12, warm)
+	# Corniche dorée + toit en pavillon d'ardoise
+	box(a0 - 0.05, b0 - 0.05, a1 + 0.05, b1 + 0.05, wh, wh + 2.5, _d.accent)
+	# Étage mansardé avec lucarnes éclairées, puis toit en pavillon
+	var slate := Color("57606f")
+	box(a0 + 0.08, b0 + 0.08, a1 - 0.08, b1 - 0.08, wh + 2.5, wh + 14, slate, false)
+	if face_visible(Vector2i(0, 1)):
+		for k in 3:
+			window_b(b1 - 0.07, lerpf(a0 + 0.35, a1 - 0.6, k / 2.0), wh + 5, 0.25, 6, warm)
+	for s in [[a1 - 0.07, Vector2i(1, 0)], [a0 + 0.07, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			window_a(s[0], (b0 + b1) * 0.5 - 0.12, wh + 5, 0.25, 6, warm)
+	box(a0 + 0.04, b0 + 0.04, a1 - 0.04, b1 - 0.04, wh + 14, wh + 15.5, _d.accent, false)
+	pyramid(a0 + 0.04, b0 + 0.04, a1 - 0.04, b1 - 0.04, wh + 15.5, wh + 30, slate.darkened(0.15))
+	var apex := lp(_w * 0.5, (b0 + b1) * 0.5, wh + 30)
+	line(apex, apex + Vector2(0, -7), _d.accent, 1.5)
+	dot(apex + Vector2(0, -8), 2.0, _d.accent)
+	shop_sign(dm, b1 + 0.05, wh + 9, (b0 + b1) * 0.5, wh + 30)
+	return wh + 42.0
+
+
+# --- Boissons ------------------------------------------------------------------------
+
+static func _lounge() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.3
+	var wh := 26.0
+	var dm := (a0 + a1) * 0.5
+	var neon := _d.accent
+	walls(a0, b0, a1, b1, wh, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		shopfront_b(b1, a0 + 0.15, dm - 0.3, 5, 18, Color("341f97"), 0.25)
+		shopfront_b(b1, dm + 0.3, a1 - 0.15, 5, 18, Color("341f97"), 0.25)
+		door_b(b1, dm, 0.34, 15, Color("222f3e"), true)
+		line(lp(a0, b1 + 0.02, wh - 2), lp(a1, b1 + 0.02, wh - 2), Color(neon, 0.35), 5.0)
+		line(lp(a0, b1 + 0.02, wh - 2), lp(a1, b1 + 0.02, wh - 2), neon.lightened(0.4), 1.5)
+		planter(a0 + 0.1, b1 + 0.15, Color("00b894"))
+		planter(a1 - 0.1, b1 + 0.15, Color("00b894"))
+	for s in [[a1 + 0.02, Vector2i(1, 0)], [a0 - 0.02, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			var aa: float = s[0]
+			face_a(aa, b0 + 0.25, b1 - 0.25, 8, 17, Color("341f97").darkened(0.2))
+			line(lp(aa, b0, wh - 2), lp(aa, b1, wh - 2), neon.lightened(0.4), 1.5)
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, _d.color.darkened(0.35))
+	# Terrasse sur le toit
+	parasol(a0 + 0.5, b0 + 0.5, neon, Color("fdfdfd"), 16.0, wh + 3)
+	# Néon cocktail géant
+	var base := lp(dm + 0.3, b1 - 0.15, wh + 3)
+	line(base, base + Vector2(0, -6), Color("2d3436"), 2.0)
+	var board := Rect2(base + Vector2(-13, -40), Vector2(26, 34))
+	_ci.draw_rect(board, c(Color("1e272e")))
+	_ci.draw_rect(board, c(neon.darkened(0.3)), false, 1.5)
+	var g := base + Vector2(0, -10)
+	var glass := PackedVector2Array([g + Vector2(-9, -24), g + Vector2(9, -24), g + Vector2(0, -13), g + Vector2(-9, -24)])
+	_ci.draw_polyline(glass, c(Color(neon, 0.3)), 5.0, true)
+	_ci.draw_polyline(glass, c(neon.lightened(0.45)), 1.8, true)
+	line(g + Vector2(0, -13), g + Vector2(0, -2), neon.lightened(0.45), 1.8)
+	line(g + Vector2(-5, -2), g + Vector2(5, -2), neon.lightened(0.45), 1.8)
+	line(g + Vector2(3, -21), g + Vector2(9, -29), Color("ff6b81"), 1.5)
+	dot(g + Vector2(3, -21), 2.2, Color("ff6b81"))
+	shop_sign(a0 + 0.45, b1 + 0.05, wh + 9, (b0 + b1) * 0.5, wh + 8, 13)
+	return wh + 46.0
+
+
+static func _mega_drinks() -> float:
+	var a0 := 0.12
+	var b0 := 0.15
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.25
+	var wh := 26.0
+	walls(a0, b0, a1, b1, wh, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		# Vague blanche peinte en bas
+		var wave := PackedVector2Array()
+		for i in 25:
+			var aa := lerpf(a0, a1, i / 24.0)
+			wave.append(lp(aa, b1 + 0.01, 5 + sin(i * 1.3) * 1.5))
+		_ci.draw_polyline(wave, c(Color("fdfdfd")), 1.5, true)
+		# Trois guichets avec gobelets sur le comptoir
+		var seg := (a1 - a0) / 3.0
+		for k in 3:
+			var x0 := a0 + k * seg + 0.15
+			var x1 := x0 + seg - 0.3
+			face_b(b1 + 0.01, x0 - 0.03, x1 + 0.03, 6, 17, Color("fdfdfd"))
+			face_b(b1 + 0.015, x0, x1, 7, 16, Color("34495e"))
+			box(x0 - 0.04, b1, x1 + 0.04, b1 + 0.12, 6, 7.5, Color("ecf0f1"), false)
+			for j in 2:
+				var q := lp(x0 + 0.12 + j * 0.25, b1 + 0.06, 7.5)
+				_ci.draw_rect(Rect2(q + Vector2(-1.5, -5), Vector2(3, 5)), c([Color("e74c3c"), Color("f9ca24")][j]))
+				line(q + Vector2(0.5, -5), q + Vector2(2, -8), Color("fdfdfd"), 1.0)
+		awning_b(b1, a0 + 0.05, a1 - 0.05, 24, 0.24, _d.accent, Color("fdfdfd"))
+	side_windows(a0, b0, a1, b1, 9, 9)
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, _d.accent)
+	# Gobelet géant avec paille
+	var ca := _w * 0.5
+	var cb := (b0 + b1) * 0.5
+	var h := wh + 3.0
+	frustum(ca, cb, 0.3, 0.4, h, h + 28, Color("fdfdfd"), false)
+	frustum(ca, cb, 0.336, 0.368, h + 10, h + 19, Color("e74c3c"), false)
+	frustum(ca, cb, 0.42, 0.42, h + 28, h + 31, Color("ecf0f1"))
+	dome(ca, cb, 0.3, h + 31, 3, Color("ecf0f1"))
+	var s0 := lp(ca, cb, h + 34)
+	line(s0, s0 + Vector2(7, -18), Color("c0392b"), 3.5)
+	line(s0, s0 + Vector2(7, -18), Color("ff7675"), 1.5)
+	shop_sign(a0 + 0.35, b1 + 0.05, wh + 9, cb, wh + 4, 13)
+	return h + 52.0
+
+
+# --- Boutiques -----------------------------------------------------------------------
+
+static func _toy_store() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.32
+	var wh := 22.0
+	var dm := (a0 + a1) * 0.5
+	walls(a0, b0, a1, b1, wh, _d.color)
+	var toys := [Color("e74c3c"), Color("0984e3"), Color("00b894"), Color("fd79a8")]
+	if face_visible(Vector2i(0, 1)):
+		for side in [[a0 + 0.12, dm - 0.28], [dm + 0.28, a1 - 0.12]]:
+			var x0: float = side[0]
+			var x1: float = side[1]
+			shopfront_b(b1, x0, x1, 5, 16, Color("dff9fb"), 0.6)
+			for k in 4:
+				var q := lp(lerpf(x0 + 0.08, x1 - 0.08, k / 3.0), b1 + 0.02, 7 + (k % 2) * 4)
+				dot(q, 2.2, toys[k])
+		door_b(b1, dm, 0.3, 13, _d.accent, true)
+		awning_b(b1, a0 + 0.05, a1 - 0.05, 20, 0.24, Color("74b9ff"), Color("fdfdfd"))
+		# Cubes de jouet géants à côté de la porte
+		box(a1 - 0.38, b1 + 0.05, a1 - 0.14, b1 + 0.27, 0, 8, Color("e74c3c"))
+		box(a1 - 0.62, b1 + 0.05, a1 - 0.4, b1 + 0.27, 0, 8, Color("0984e3"))
+		box(a1 - 0.5, b1 + 0.07, a1 - 0.28, b1 + 0.25, 8, 16, Color("f9ca24"))
+	side_windows(a0, b0, a1, b1, 7, 8, Color("dff9fb"))
+	var roof_h := 14.0
+	gable(a0 - 0.08, b0 - 0.08, a1 + 0.08, b1 + 0.08, wh, wh + roof_h, _d.accent)
+	# Ours en peluche géant assis sur le faîtage
+	var at := lp(dm, (b0 + b1) * 0.5, wh + roof_h - 3)
+	var br := Color("b9773e")
+	dot(at + Vector2(-6, -1), 3.2, br.darkened(0.1))
+	dot(at + Vector2(6, -1), 3.2, br.darkened(0.1))
+	dot(at + Vector2(0, -8), 7.5, br)
+	dot(at + Vector2(0, -7), 4.2, br.lightened(0.35))
+	dot(at + Vector2(-8, -10), 2.8, br.darkened(0.15))
+	dot(at + Vector2(8, -10), 2.8, br.darkened(0.15))
+	dot(at + Vector2(-5, -24), 3.0, br)
+	dot(at + Vector2(5, -24), 3.0, br)
+	dot(at + Vector2(0, -19), 6.0, br.lightened(0.05))
+	dot(at + Vector2(0, -17), 2.6, br.lightened(0.4))
+	dot(at + Vector2(0, -17.8), 1.0, Color("2d3436"))
+	dot(at + Vector2(-2.3, -21), 0.9, Color("2d3436"))
+	dot(at + Vector2(2.3, -21), 0.9, Color("2d3436"))
+	poly([at + Vector2(0, -13.5), at + Vector2(-4, -16), at + Vector2(-4, -11)], Color("e74c3c"))
+	poly([at + Vector2(0, -13.5), at + Vector2(4, -16), at + Vector2(4, -11)], Color("e74c3c"))
+	shop_sign(a0 + 0.4, b1 + 0.05, wh + 8, (b0 + b1) * 0.5, wh + roof_h + 20, 13)
+	return wh + roof_h + 30.0
+
+
+static func _official_store() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.3
+	var wh := 30.0
+	var dm := (a0 + a1) * 0.5
+	walls(a0, b0, a1, b1, wh, Color("f5f6fa"))
+	if face_visible(Vector2i(0, 1)):
+		shopfront_b(b1, a0 + 0.1, a1 - 0.1, 4, 22, Color("c7ecee"), 0.4)
+		# Présentoirs et mannequins derrière la vitre
+		for k in 5:
+			var aa := lerpf(a0 + 0.35, a1 - 0.35, k / 4.0)
+			if absf(aa - dm) < 0.3:
+				continue
+			person(lp(aa, b1 + 0.02, 6), [_d.color, Color("fd79a8"), Color("fdcb6e")][k % 3])
+		door_b(b1, dm, 0.5, 16, _d.color, true)
+		box(a0 - 0.02, b1, a1 + 0.02, b1 + 0.22, 23, 26, _d.color)
+	for s in [[a1 + 0.01, Vector2i(1, 0)], [a0 - 0.01, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			var aa: float = s[0]
+			face_a(aa, b0 + 0.2, b1 - 0.2, 6, 22, Color("c7ecee").darkened(0.15))
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, _d.color)
+	# Mât avec drapeau du parc
+	var fa := lp(a1 - 0.25, b0 + 0.25, wh + 3)
+	line(fa, fa + Vector2(0, -30), Color("b2bec3"), 1.5)
+	poly([fa + Vector2(0, -30), fa + Vector2(13, -28), fa + Vector2(12, -23), fa + Vector2(0, -22)], _d.color)
+	star(fa + Vector2(6, -26), 2.5, Color("feca57"))
+	# Grande étoile, logo du parc, au-dessus de l'entrée
+	var sb := lp(dm, b1 - 0.2, wh + 3)
+	line(sb + Vector2(-4, 0), sb + Vector2(-4, -12), Color("7f8c8d"), 2.0)
+	line(sb + Vector2(4, 0), sb + Vector2(4, -12), Color("7f8c8d"), 2.0)
+	dot(sb + Vector2(0, -27), 16.0, _d.color.darkened(0.2))
+	dot(sb + Vector2(0, -27), 14.0, Color("fdfdfd"))
+	star(sb + Vector2(0, -27), 13.0, Color("feca57"))
+	star(sb + Vector2(0, -27), 7.0, Color("feca57").lightened(0.3))
+	return wh + 48.0
+
+
+static func _mall() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.38
+	var wh := 42.0
+	var dm := (a0 + a1) * 0.5
+	var cb := (b0 + b1) * 0.5
+	walls(a0, b0, a1, b1, wh, _d.color)
+	# Bandeau rose entre les deux étages
+	box(a0 - 0.02, b0 - 0.02, a1 + 0.02, b1 + 0.02, 21, 24, _d.accent, false)
+	var shops := [Color("e74c3c"), Color("0984e3"), Color("00b894"), Color("f9ca24")]
+	if face_visible(Vector2i(0, 1)):
+		shopfront_b(b1, a0 + 0.12, a1 - 0.12, 27, 38, Color("a8e6ef"), 0.45)
+		var fronts := [[a0 + 0.12, dm - 1.05], [dm - 0.95, dm - 0.55], [dm + 0.55, dm + 0.95], [dm + 1.05, a1 - 0.12]]
+		for k in 4:
+			var x0: float = fronts[k][0]
+			var x1: float = fronts[k][1]
+			shopfront_b(b1, x0, x1, 5, 14, Color("dff9fb"), 0.5)
+			awning_b(b1, x0 - 0.03, x1 + 0.03, 19, 0.2, shops[k], Color("fdfdfd"), 4)
+		# Atrium d'entrée vitré qui avance
+		box(dm - 0.45, b1 - 0.05, dm + 0.45, b1 + 0.28, 0, 30, Color("c7ecee"))
+		for k in range(1, 4):
+			var aa := lerpf(dm - 0.45, dm + 0.45, k / 4.0)
+			line(lp(aa, b1 + 0.28, 0), lp(aa, b1 + 0.28, 30), Color("fdfdfd"), 1.0)
+		door_b(b1 + 0.28, dm, 0.42, 15, Color("dfe6e9"), true)
+		box(dm - 0.5, b1 - 0.08, dm + 0.5, b1 + 0.33, 30, 33, _d.accent)
+	for s in [[a1 + 0.01, Vector2i(1, 0)], [a0 - 0.01, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			var aa: float = s[0]
+			face_a(aa, b0 + 0.15, b1 - 0.15, 27, 38, Color("a8e6ef").darkened(0.15))
+			face_a(aa, b0 + 0.3, b1 - 0.3, 6, 15, Color("dff9fb").darkened(0.15))
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, Color("dcdde1"))
+	# Climatiseur et verrière pyramidale, de l'arrière vers l'avant
+	var ac := Vector2(a1 - 0.5, b0 + 0.45)
+	var sky := Vector2(dm - 0.4, cb)
+	var k_ac := lw(ac.x, ac.y)
+	var k_sky := lw(sky.x, sky.y)
+	var ac_first := k_ac.x + k_ac.y < k_sky.x + k_sky.y
+	if ac_first:
+		box(ac.x - 0.22, ac.y - 0.22, ac.x + 0.22, ac.y + 0.22, wh + 3, wh + 10, Color("b2bec3"))
+	box(sky.x - 0.65, sky.y - 0.65, sky.x + 0.65, sky.y + 0.65, wh + 3, wh + 5, _d.accent)
+	pyramid(sky.x - 0.6, sky.y - 0.6, sky.x + 0.6, sky.y + 0.6, wh + 5, wh + 20, Color("81ecec"), Color("74b9ff"))
+	if not ac_first:
+		box(ac.x - 0.22, ac.y - 0.22, ac.x + 0.22, ac.y + 0.22, wh + 3, wh + 10, Color("b2bec3"))
+	shop_sign(dm, b1 + 0.3, 38, cb, wh + 20, 16)
+	return wh + 30.0
+
+
+# --- Services ------------------------------------------------------------------------
+
+static func _toilets() -> float:
+	var a0 := 0.15
+	var b0 := 0.15
+	var a1 := 0.85
+	var b1 := _dp - 0.25
+	var wh := 18.0
+	walls(a0, b0, a1, b1, wh, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		door_b(b1, 0.33, 0.22, 13, Color("0984e3"))
+		door_b(b1, 0.67, 0.22, 13, Color("e84393"))
+		wc_picto(b1 + 0.03, 0.33, 9, false)
+		wc_picto(b1 + 0.03, 0.67, 9, true)
+	if face_visible(Vector2i(1, 0)):
+		for k in 3:
+			line(lp(a1 + 0.01, b0 + 0.2, 14 - k * 2), lp(a1 + 0.01, b0 + 0.45, 14 - k * 2), Color("7f8c8d"), 1.0)
+	shed_roof(a0, b0, a1, b1, wh, 7, _d.color, _d.accent)
+	cylinder(a0 + 0.2, b0 + 0.2, 0.05, wh + 5, wh + 14, Color("95a5a6"))
+	sign_board(lp(0.5, (b0 + b1) * 0.5, wh + 20), 11)
+	return wh + 22.0
+
+
+static func _restrooms() -> float:
+	var a0 := 0.12
+	var b0 := 0.12
+	var a1 := _w - 0.12
+	var b1 := _dp - 0.35
+	var wh := 22.0
+	var dm := (a0 + a1) * 0.5
+	walls(a0, b0, a1, b1, wh, _d.color)
+	# Bande de carrelage bleu
+	box(a0 - 0.01, b0 - 0.01, a1 + 0.01, b1 + 0.01, 9, 11.5, _d.accent, false)
+	if face_visible(Vector2i(0, 1)):
+		var doors := [[dm - 0.55, Color("0984e3"), 0], [dm, Color("e84393"), 1], [dm + 0.55, Color("00b894"), 2]]
+		for dd in doors:
+			var am: float = dd[0]
+			var col: Color = dd[1]
+			var kind: int = dd[2]
+			door_b(b1, am, 0.28, 14, col)
+			if kind < 2:
+				wc_picto(b1 + 0.03, am, 9, kind == 1)
+			else:
+				dot(lp(am, b1 + 0.03, 9), 2.5, Color.WHITE)
+				dot(lp(am, b1 + 0.03, 9), 1.5, col)
+		# Fontaine à eau
+		box(a1 - 0.2, b1 + 0.06, a1 - 0.06, b1 + 0.2, 0, 9, Color("b2bec3"))
+		dot(lp(a1 - 0.13, b1 + 0.13, 10), 1.5, Color("74b9ff"))
+		planter(a0 + 0.12, b1 + 0.15)
+	for s in [[a1 + 0.01, Vector2i(1, 0)], [a0 - 0.01, Vector2i(-1, 0)]]:
+		var n: Vector2i = s[1]
+		if face_visible(n):
+			var aa: float = s[0]
+			for k in 3:
+				var bb := lerpf(b0 + 0.2, b1 - 0.4, k / 2.0)
+				face_a(aa, bb, bb + 0.25, 15, 19, Color("dfe6e9").darkened(0.1))
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, _d.accent)
+	# Réservoir d'eau sur pieds
+	var ta := a1 - 0.45
+	var tb := b0 + 0.45
+	for s in [-0.15, 0.15]:
+		line(lp(ta + s, tb, wh + 3), lp(ta + s, tb, wh + 8), Color("7f8c8d"), 1.5)
+	cylinder(ta, tb, 0.25, wh + 8, wh + 19, Color("dfe6e9"))
+	ring(ta, tb, 0.25, wh + 13, _d.accent, 1.5)
+	shop_sign(a0 + 0.35, b1 + 0.05, wh + 8, (b0 + b1) * 0.5, wh + 6, 13)
+	return wh + 24.0
+
+
+static func _first_aid() -> float:
+	var a0 := 0.1
+	var b0 := 0.15
+	var a1 := _w - 0.1
+	var b1 := _dp - 0.22
+	var wh := 22.0
+	walls(a0, b0, a1, b1, wh, _d.color)
+	box(a0 - 0.01, b0 - 0.01, a1 + 0.01, b1 + 0.01, 15, 18, _d.accent, false)
+	if face_visible(Vector2i(0, 1)):
+		window_b(b1 + 0.01, a0 + 0.2, 5, 0.4, 8)
+		cross_b(b1 + 0.01, a0 + 0.95, 8.5, 0.17, _d.accent)
+		door_b(b1, a1 - 0.42, 0.42, 13, Color("dfe6e9"), true)
+	if face_visible(Vector2i(1, 0)):
+		cross_a(a1 + 0.01, (b0 + b1) * 0.5, 8.5, 0.15, _d.accent)
+	flat_roof(a0 - 0.03, b0 - 0.03, a1 + 0.03, b1 + 0.03, wh, Color("ecf0f1"))
+	# Grande croix rouge peinte sur le toit (lisible de loin)
+	var ca := _w * 0.5
+	var cb := (b0 + b1) * 0.5
+	disc(ca, cb, 0.4, wh + 3.2, Color("fdfdfd"))
+	cross_top(ca, cb, 0.3, wh + 3.4, _d.accent)
+	# Gyrophare
+	var gp := lp(a1 - 0.2, b1 - 0.15, wh + 3)
+	_ci.draw_rect(Rect2(gp + Vector2(-2, -2), Vector2(4, 2)), c(Color("636e72")))
+	dot(gp + Vector2(0, -4), 2.5, Color("0984e3"))
+	dot(gp + Vector2(-0.7, -4.7), 1.0, Color("dff9fb"))
+	return wh + 20.0
+
+
+static func _house_classic() -> float:
 	var a0 := 0.12
 	var b0 := 0.12
 	var a1 := _w - 0.12
@@ -1131,9 +2270,20 @@ static func _bin() -> float:
 # Décor
 # =====================================================================================
 
+## Nombre stable propre à l'emplacement du bâtiment (pour varier le décor)
+static func _seed() -> int:
+	var gp := _o
+	if _ci is Node2D:
+		gp += (_ci as Node2D).position
+	return absi(int(floorf(gp.x / 32.0)) * 7 + int(floorf(gp.y / 16.0)) * 13)
+
+
 static func _tree() -> float:
 	var ca := 0.5
 	var cb := 0.5
+	match _seed() % 3:
+		1: return _tree_pine()
+		2: return _tree_birch()
 	disc(ca, cb, 0.35, 0, Color(0, 0, 0, 0.15))
 	box(ca - 0.06, cb - 0.06, ca + 0.06, cb + 0.06, 0, 16, _d.accent, false)
 	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
@@ -1146,6 +2296,38 @@ static func _tree() -> float:
 	dot(base + Vector2(-3 + sway, -36), 3.0, g.lightened(0.35))
 	return 46.0
 
+
+## Sapin : trois étages de triangles
+static func _tree_pine() -> float:
+	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	_ci.draw_rect(Rect2(base + Vector2(-2, -8), Vector2(4, 8)), c(_d.accent))
+	var g := _d.color.darkened(0.25)
+	var sway := sin(_t * 0.8 + _o.x * 0.01) * 0.8
+	for k in 3:
+		var y := -8.0 - k * 11.0
+		var w := 12.0 - k * 3.0
+		var tip := base + Vector2(sway * (k + 1) * 0.5, y - 16.0)
+		poly([base + Vector2(-w, y), base + Vector2(w, y), tip], g.lightened(k * 0.06))
+		poly([base + Vector2(0, y), base + Vector2(w, y), tip], g.darkened(0.18))
+	return 50.0
+
+
+## Bouleau : tronc blanc tacheté, couronne ovale claire
+static func _tree_birch() -> float:
+	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	line(base, base + Vector2(0, -24), Color("ecf0f1"), 3.5)
+	for k in 3:
+		line(base + Vector2(-1.5, -6 - k * 6), base + Vector2(1, -6 - k * 6), Color("2d3436"), 1.0)
+	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
+	var g := _d.color.lightened(0.15)
+	var blobs := [[-4.0, 26.0, 7.0, 0.1], [4.0, 27.0, 7.0, 0.15], [0.0, 33.0, 8.0, 0.0], [-2.0, 41.0, 6.0, -0.1], [3.0, 44.0, 4.5, -0.15]]
+	for bl in blobs:
+		var at: Vector2 = base + Vector2(bl[0] + sway * bl[1] / 40.0, -bl[1])
+		var sh: float = bl[3]
+		dot(at, bl[2], g.darkened(sh) if sh > 0 else g.lightened(-sh))
+	return 50.0
 
 static func _palm() -> float:
 	var base := lp(0.5, 0.5, 0)
@@ -1184,11 +2366,14 @@ static func _hedge() -> float:
 static func _flowers() -> float:
 	box(0.1, 0.1, 0.9, 0.9, 0, 4, Color("bdc3c7"), false)
 	poly([lp(0.16, 0.16, 4), lp(0.84, 0.16, 4), lp(0.84, 0.84, 4), lp(0.16, 0.84, 4)], Color("6d4c41"))
-	var cols := [_d.color, _d.accent, Color.WHITE, Color("a29bfe")]
-	for i in 12:
+	var palettes := [[_d.color, _d.accent, Color.WHITE, Color("a29bfe")], [Color("e74c3c"), Color("f39c12"), Color("fdcb6e"), Color.WHITE], [Color("6c5ce7"), Color("74b9ff"), Color("fd79a8"), Color.WHITE]]
+	var cols: Array = palettes[_seed() % 3]
+	for i in 10:
+		dot(lp(0.22 + fmod(i * 0.53, 0.56), 0.22 + fmod(i * 0.29, 0.56), 5), 2.2, Color("27ae60").darkened(0.1 * (i % 2)))
+	for i in 16:
 		var a := 0.22 + fmod(i * 0.37, 0.56)
 		var b := 0.22 + fmod(i * 0.61, 0.56)
-		var at := lp(a, b, 5)
+		var at := lp(a, b, 5 + (i % 3) * 1.5)
 		line(at, at + Vector2(0, -3), Color("27ae60"), 1.0)
 		for k in 4:
 			var ang := k * PI / 2.0
