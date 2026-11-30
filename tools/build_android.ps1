@@ -1,0 +1,114 @@
+<#
+.SYNOPSIS
+  Construit l'AAB signé de Build-it, prêt à envoyer dans la Google Play Console.
+
+.DESCRIPTION
+  1re utilisation :
+    .\tools\build_android.ps1 -CreateKeystore   # crée ta clé d'importation (à faire UNE fois)
+  Ensuite, à chaque version :
+    .\tools\build_android.ps1                   # numéro de version +1, puis export de build\build-it-vX.aab
+
+  Le numéro de version (version/code) est augmenté automatiquement : la Play Console
+  refuse deux envois avec le même numéro.
+
+.PARAMETER Godot
+  Chemin de Godot (de préférence Godot_v4.7.x-stable_win64_console.exe).
+  Sinon : variable GODOT, "godot" dans le PATH, ou recherche dans les dossiers habituels.
+
+.PARAMETER NoBump
+  Ne pas augmenter le numéro de version (pour refaire le même build).
+
+.PARAMETER CreateKeystore
+  Crée la clé de signature (keystore) et le fichier tools\signing.local.ps1, puis s'arrête.
+#>
+param(
+	[string]$Godot = "",
+	[switch]$NoBump,
+	[switch]$CreateKeystore
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$signing = Join-Path $PSScriptRoot "signing.local.ps1"
+$presets = Join-Path $root "export_presets.cfg"
+
+# --- Création de la clé de signature (une seule fois) ----------------------------------
+if ($CreateKeystore) {
+	$keytool = Get-Command keytool -ErrorAction SilentlyContinue
+	if (-not $keytool) {
+		$jdk = Get-ChildItem "C:\Program Files\*\jdk*\bin\keytool.exe", "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+		if (-not $jdk) { throw "keytool introuvable : installe un JDK 17 (ou Android Studio) puis relance." }
+		$keytool = $jdk.FullName
+	} else { $keytool = $keytool.Source }
+
+	$dir = Join-Path $env:USERPROFILE ".android-keys"
+	New-Item -ItemType Directory -Force -Path $dir | Out-Null
+	$ks = Join-Path $dir "build-it-upload.keystore"
+	if (Test-Path $ks) { throw "Une clé existe déjà : $ks (ne la remplace pas, elle signe tes versions)." }
+	$pass = Read-Host "Choisis un mot de passe pour la clé (6 caractères min., NOTE-LE BIEN)" -AsSecureString
+	$plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pass))
+	& $keytool -genkeypair -v -keystore $ks -alias buildit -keyalg RSA -keysize 2048 -validity 10000 `
+		-storepass $plain -keypass $plain -dname "CN=AuguiMaxime, OU=Build-it, O=AuguiMaxime, L=Toulouse, C=FR"
+	$q = $plain.Replace("'", "''")
+	@"
+# Fichier LOCAL (ignoré par git) : ne le partage jamais.
+`$env:GODOT_ANDROID_KEYSTORE_RELEASE_PATH = '$ks'
+`$env:GODOT_ANDROID_KEYSTORE_RELEASE_USER = 'buildit'
+`$env:GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD = '$q'
+"@ | Set-Content -Encoding UTF8 $signing
+	Write-Host "Clé créée : $ks" -ForegroundColor Green
+	Write-Host "SAUVEGARDE ce fichier et son mot de passe (clé USB, gestionnaire de mots de passe)." -ForegroundColor Yellow
+	Write-Host "Réglages enregistrés dans tools\signing.local.ps1 (non versionné)."
+	return
+}
+
+# --- Godot -------------------------------------------------------------------------------
+function Find-Godot {
+	if ($Godot -and (Test-Path $Godot)) { return $Godot }
+	if ($env:GODOT -and (Test-Path $env:GODOT)) { return $env:GODOT }
+	$cmd = Get-Command godot -ErrorAction SilentlyContinue
+	if ($cmd) { return $cmd.Source }
+	foreach ($d in @("$env:USERPROFILE\Desktop", "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Documents", "C:\Godot", "D:\Godot", "D:\", "C:\Program Files\Godot")) {
+		if (-not (Test-Path $d)) { continue }
+		$exe = Get-ChildItem -Path $d -Recurse -Depth 2 -Filter "Godot_v4*_win64*.exe" -ErrorAction SilentlyContinue |
+			Sort-Object { $_.Name -notlike "*console*" }, Name -Descending | Select-Object -First 1
+		if ($exe) { return $exe.FullName }
+	}
+	throw "Godot introuvable. Passe -Godot 'C:\chemin\Godot_v4.7.2-stable_win64_console.exe' ou définis `$env:GODOT."
+}
+$exe = Find-Godot
+
+# --- Signature -------------------------------------------------------------------------------
+if (-not (Test-Path $signing)) {
+	throw "Pas de clé de signature. Lance d'abord : .\tools\build_android.ps1 -CreateKeystore"
+}
+. $signing
+
+# --- Modèle de build Android (une seule fois par projet) ------------------------------------
+if (-not (Test-Path (Join-Path $root "android\build"))) {
+	Write-Host "Installation du modèle de build Android dans le projet..." -ForegroundColor Cyan
+	& $exe --headless --path $root --install-android-build-template | Out-Null
+}
+
+# --- Numéro de version ---------------------------------------------------------------------
+$cfg = Get-Content $presets -Raw
+$code = [int]([regex]::Match($cfg, 'version/code=(\d+)').Groups[1].Value)
+$name = [regex]::Match($cfg, 'version/name="([^"]+)"').Groups[1].Value
+if (-not $NoBump) {
+	$code += 1
+	$cfg = [regex]::Replace($cfg, 'version/code=\d+', "version/code=$code")
+	# Écriture sans BOM (Godot n'aime pas le BOM en tête de fichier)
+	[IO.File]::WriteAllText($presets, $cfg, (New-Object System.Text.UTF8Encoding $false))
+}
+
+# --- Export ------------------------------------------------------------------------------------
+New-Item -ItemType Directory -Force -Path (Join-Path $root "build") | Out-Null
+$out = Join-Path $root "build\build-it-v$name-$code.aab"
+Write-Host "Export de la version $name (code $code)..." -ForegroundColor Cyan
+& $exe --headless --path $root --export-release "Android" $out
+if (-not (Test-Path $out)) {
+	throw "L'export a échoué : lis les erreurs ci-dessus (souvent : SDK Android ou JDK non configurés dans Godot > Éditeur > Paramètres de l'éditeur > Export > Android)."
+}
+Write-Host "OK : $out" -ForegroundColor Green
+Write-Host "Envoie ce fichier dans Play Console > Tests > Tests internes > Créer une version."
+Invoke-Item (Split-Path $out)

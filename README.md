@@ -113,6 +113,17 @@ Quelques choix techniques :
 godot --headless --path . res://tests/smoke_test.tscn
 ```
 
+## Publier sur Android (Google Play)
+
+Tout est déjà réglé dans `export_presets.cfg` : format AAB, API 36, icônes adaptatives, paquet `com.auguimaxime.buildit`.
+
+1. **Une fois** : dans Godot, *Éditeur > Gérer les modèles d'export*, télécharger les modèles 4.7. Puis dans *Éditeur > Paramètres de l'éditeur > Export > Android*, indiquer le SDK Android (installé avec Android Studio) et le JDK 17.
+2. **Une fois** : `.\tools\build_android.ps1 -CreateKeystore` crée la clé de signature (à sauvegarder précieusement).
+3. **À chaque version** : `.\tools\build_android.ps1`. Le numéro de version augmente tout seul, puis `build\build-it-vX.aab` est exporté.
+4. Play Console : *Tests > Tests internes > Créer une version*, envoyer l'AAB.
+
+Les visuels de la fiche Play Store sont dans `store/` (icône 512 et bannière 1024×500), générés par `tools/gen_icons.py`.
+
 ## Ce qu'il reste pour une version publiable
 
 - [ ] Vrais sprites iso (sol, bâtiments, visiteurs animés)

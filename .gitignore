@@ -2,7 +2,6 @@
 .godot/
 /android/
 *.import.tmp
-export_presets.cfg
 *.apk
 *.aab
 
@@ -12,3 +11,9 @@ Thumbs.db
 
 # Captures de la galerie de design
 gallery_out/
+
+# Builds Android et secrets de signature (ne JAMAIS commiter le keystore)
+build/
+*.keystore
+*.jks
+tools/signing.local.ps1

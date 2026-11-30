@@ -14,7 +14,7 @@ config/name="Build-it"
 config/description="Jeu de gestion de parc d'attractions en 2D isométrique"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
-config/icon="res://icon.svg"
+config/icon="res://assets/icons/icon_192.png"
 
 [autoload]
 
@@ -36,4 +36,5 @@ pointing/emulate_touch_from_mouse=true
 [rendering]
 
 renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
 textures/canvas_textures/default_texture_filter=0
