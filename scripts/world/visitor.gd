@@ -10,7 +10,7 @@ const SPEED := 42.0 ## px/s
 const MAX_STAY := 320.0 ## durée de visite max (s de jeu)
 const NEED_DISCOMFORT := 70.0 ## au-dessus, le besoin fait baisser le bonheur
 const NEED_COMPLAIN := 90.0 ## au-dessus, le visiteur se plaint
-const REVIEW_CHANCE := 0.5
+const REVIEW_CHANCE := 0.2 ## un visiteur sur 5 laisse un avis
 
 ## Vitesse de base des besoins (par seconde de jeu)
 const BASE_RATES := {"hunger": 0.65, "thirst": 0.5, "bladder": 0.5, "fatigue": 0.45}

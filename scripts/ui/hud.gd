@@ -1398,7 +1398,7 @@ func _on_review_added(r: Dictionary) -> void:
 	_reviews_dirty = true
 	# Une bulle de temps en temps, pas à chaque avis
 	var now := Time.get_ticks_msec()
-	if now - _last_popup_ms < 14000 or _dash.visible:
+	if now - _last_popup_ms < 40000 or _dash.visible:
 		return
 	_last_popup_ms = now
 	_popup_name.text = r.name
