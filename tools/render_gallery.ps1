@@ -28,6 +28,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Affiche correctement les accents écrits par Godot
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $root = Split-Path -Parent $PSScriptRoot
 
 function Find-Godot {
