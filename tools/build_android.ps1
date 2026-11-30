@@ -119,9 +119,12 @@ Write-Host "Export de la version $name (code $code)..." -ForegroundColor Cyan
 $exportArgs = @("--headless", "--path", $root)
 if ($installTemplate) { $exportArgs += "--install-android-build-template" }
 $exportArgs += @("--export-release", "Android", $out)
-& $exe @exportArgs
+# Le tube (|) oblige PowerShell à ATTENDRE la fin de Godot (sinon, avec l'exe
+# "fenêtré", il rend la main tout de suite) et garde une copie du journal.
+$log = Join-Path $root "build\export.log"
+& $exe @exportArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
 if (-not (Test-Path $out)) {
-	throw "L'export a échoué : lis les erreurs ci-dessus (souvent : SDK Android ou JDK non configurés dans Godot > Éditeur > Paramètres de l'éditeur > Export > Android)."
+	throw "L'export a échoué : lis les erreurs ci-dessus (journal complet : build\export.log) (souvent : SDK Android ou JDK non configurés dans Godot > Éditeur > Paramètres de l'éditeur > Export > Android)."
 }
 Write-Host "OK : $out" -ForegroundColor Green
 Write-Host "Envoie ce fichier dans Play Console > Tests > Tests internes > Créer une version."
