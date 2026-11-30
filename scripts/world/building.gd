@@ -323,7 +323,14 @@ func _draw() -> void:
 		_draw_centered(font, data.display_name, center + Vector2(0, -6), 14, Color.WHITE)
 	var base := (top + bottom) * 0.5
 	if data.is_usable() and not queue.is_empty():
-		_draw_centered(font, "%d" % queue.size(), base + Vector2(0, 10), 11, Color(1, 1, 0.7))
+		# Pastille "file d'attente" : icône + nombre
+		var txt := "%d" % queue.size()
+		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var pill := Rect2(base + Vector2(-(tw + 20) * 0.5, 4), Vector2(tw + 20, 14))
+		var full := queue.size() >= data.max_queue
+		draw_rect(pill, Color(0.1, 0.12, 0.2, 0.75) if not full else Color(0.75, 0.2, 0.2, 0.85))
+		draw_string(UiTheme.icon_font(), pill.position + Vector2(3, 12), UiTheme.I_PEOPLE, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
+		draw_string(font, pill.position + Vector2(16, 11.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 	if can_break() and condition < BREAKDOWN_THRESHOLD:
 		_draw_centered(UiTheme.icon_font(), UiTheme.I_WARNING, center + Vector2(0, 6), 14, Color("fab1a0"))
 
