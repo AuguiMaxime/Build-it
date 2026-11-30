@@ -641,21 +641,28 @@ static func _swings() -> float:
 
 
 static func _castle() -> float:
+	if _d.id == &"haunted_house":
+		return _haunted()
+	var kids := _d.id == &"kids_kingdom"
+	var fv := face_visible(Vector2i(0, 1))
 	var h := 32.0 + _w * 4.0
 	var a0 := 0.3
 	var b0 := 0.3
 	var a1 := _w - 0.3
 	var b1 := _dp - 0.3
+	if kids and not fv:
+		_kids_slide(a0, a1, b1, h)
 	box(a0, b0, a1, b1, 0, h, _d.color, false)
+	var brick := _d.color.darkened(0.12) if kids else _d.color.darkened(0.3)
 	# Briques sur les faces visibles
 	for i in range(1, int(h / 6.0)):
 		var hh := i * 6.0
 		if face_visible(Vector2i(0, 1)):
-			line(lp(a0, b1, hh), lp(a1, b1, hh), _d.color.darkened(0.3), 1.0)
+			line(lp(a0, b1, hh), lp(a1, b1, hh), brick, 1.0)
 		if face_visible(Vector2i(1, 0)):
-			line(lp(a1, b0, hh), lp(a1, b1, hh), _d.color.darkened(0.45), 1.0)
+			line(lp(a1, b0, hh), lp(a1, b1, hh), brick.darkened(0.2), 1.0)
 		if face_visible(Vector2i(-1, 0)):
-			line(lp(a0, b0, hh), lp(a0, b1, hh), _d.color.darkened(0.45), 1.0)
+			line(lp(a0, b0, hh), lp(a0, b1, hh), brick.darkened(0.2), 1.0)
 	# Créneaux sur tout le pourtour (dessinés en boîtes)
 	var n := int(_w * 3)
 	for i in n:
@@ -679,6 +686,16 @@ static func _castle() -> float:
 		for k in 2:
 			var aa := a0 + 0.3 + k * (a1 - a0 - 0.9)
 			window_b(b1, aa, h * 0.55, 0.25, 8, Color("ffeaa7") if fmod(_t + k, 3.0) < 2.4 or not _on else Color("2d3436"))
+		if kids:
+			# Arc-en-ciel au-dessus de la porte
+			var cols := [Color("ff7675"), Color("fdcb6e"), Color("55efc4"), Color("74b9ff")]
+			for k in 4:
+				var arc := PackedVector2Array()
+				var r := 0.48 - k * 0.06
+				for i in 13:
+					var tt := PI * i / 12.0
+					arc.append(lp(dm + cos(tt) * r, b1 + 0.01, 20 + sin(tt) * r * 30.0))
+				_ci.draw_polyline(arc, c(cols[k]), 2.5, true)
 	if face_visible(Vector2i(1, 0)):
 		for k in 2:
 			var bb := b0 + 0.3 + k * (b1 - b0 - 0.8)
@@ -693,10 +710,123 @@ static func _castle() -> float:
 		var q: Vector2 = cr[1]
 		cylinder(q.x, q.y, 0.3, 0, h + 16, _d.color.lightened(0.08))
 		ring(q.x, q.y, 0.3, h + 16, _d.color.darkened(0.3), 1.0)
-		cone(q.x, q.y, 0.36, h + 16, h + 38, _d.accent, _d.accent.lightened(0.25))
+		var ci: int = corners.find(cr)
+		var roof: Color = [_d.accent, Color("74b9ff"), Color("55efc4"), Color("a29bfe")][ci] if kids else _d.accent
+		cone(q.x, q.y, 0.36, h + 16, h + 38, roof, roof.lightened(0.3) if kids else _d.accent.lightened(0.25))
 		var flag := lp(q.x, q.y, h + 45)
-		poly([flag, flag + Vector2(9 + sin(_t * 3.0) * 2.0, 2), flag + Vector2(0, 5)], Color("e74c3c"))
+		var fc: Color = [Color("e74c3c"), Color("fdcb6e"), Color("0984e3"), Color("00b894")][ci] if kids else Color("e74c3c")
+		poly([flag, flag + Vector2(9 + sin(_t * 3.0) * 2.0, 2), flag + Vector2(0, 5)], fc)
+	if kids:
+		# Guirlande de fanions entre les tours de façade
+		if fv:
+			var n2 := 10
+			for i in n2:
+				var p0 := lp(lerpf(a0, a1, float(i) / n2), b1, h + 12 - sin(PI * i / n2) * 6.0)
+				var p1 := lp(lerpf(a0, a1, float(i + 1) / n2), b1, h + 12 - sin(PI * (i + 1) / n2) * 6.0)
+				poly([p0, p1, (p0 + p1) * 0.5 + Vector2(0, 6)], [Color("ff7675"), Color("fdcb6e"), Color("74b9ff"), Color("55efc4")][i % 4])
+			_kids_slide(a0, a1, b1, h)
 	return h + 48.0
+
+## Toboggan jaune qui descend du rempart, côté façade
+static func _kids_slide(a0: float, a1: float, b1: float, h: float) -> void:
+	var tube := PackedVector2Array()
+	for i in 13:
+		var k := i / 12.0
+		tube.append(lp(lerpf(a1 - 0.5, a1 - 0.05, k) + sin(k * PI) * 0.12, lerpf(b1, b1 + 0.28, k), lerpf(h - 4, 2, k)))
+	_ci.draw_polyline(tube, c(Color("e17055")), 7.0, true)
+	_ci.draw_polyline(tube, c(Color("fdcb6e")), 4.0, true)
+	if _on:
+		person(tube[int(fmod(_t * 0.6, 1.0) * 12)], Color("74b9ff"))
+
+
+## Maison hantée : manoir de travers, arbre mort, tombes, chauves-souris
+static func _haunted() -> float:
+	var fv := face_visible(Vector2i(0, 1))
+	var ground := [lp(0, 0), lp(_w, 0), lp(_w, _dp), lp(0, _dp)]
+	poly(ground, Color("4b5320"))
+	# Tombes et arbre mort à l'avant gauche : derrière si la façade est cachée
+	if not fv:
+		_haunted_yard()
+	var a0 := 0.4
+	var b0 := 0.3
+	var a1 := _w - 0.5
+	var b1 := _dp - 0.9
+	var wh := 34.0
+	var wall := _d.color
+	box(a0, b0, a1, b1, 0, wh, wall)
+	# Planches
+	for i in range(1, 6):
+		var hh := i * wh / 6.0
+		if fv:
+			line(lp(a0, b1, hh), lp(a1, b1, hh), wall.darkened(0.35), 1.0)
+		if face_visible(Vector2i(1, 0)):
+			line(lp(a1, b0, hh), lp(a1, b1, hh), wall.darkened(0.55), 1.0)
+	var flick := func(k: int) -> Color:
+		if not _on:
+			return Color("2d3436")
+		return Color("f9e79f") if fmod(_t * 1.7 + k * 1.3, 2.0) < 1.1 else Color("6c5ce7")
+	if fv:
+		var dm := (a0 + a1) * 0.5
+		# Porte en ogive
+		poly([lp(dm - 0.2, b1 + 0.01, 0), lp(dm + 0.2, b1 + 0.01, 0), lp(dm + 0.2, b1 + 0.01, 13), lp(dm, b1 + 0.01, 18), lp(dm - 0.2, b1 + 0.01, 13)], Color("1e1e1e"))
+		box(dm - 0.3, b1, dm + 0.3, b1 + 0.2, 0, 2, Color("636e72"), false)
+		for k in 3:
+			var aa := lerpf(a0 + 0.2, a1 - 0.45, k / 2.0)
+			if absf(aa + 0.12 - dm) < 0.3:
+				continue
+			var gc: Color = flick.call(k)
+			window_b(b1 + 0.01, aa, 18, 0.24, 9, gc)
+			window_b(b1 + 0.01, aa, 5, 0.24, 7, gc.darkened(0.3))
+			# Planche clouée en travers
+			line(lp(aa - 0.04, b1 + 0.02, 6), lp(aa + 0.28, b1 + 0.02, 11), Color("8d6e63"), 2.0)
+	if face_visible(Vector2i(1, 0)):
+		var gc2: Color = flick.call(5)
+		window_a(a1 + 0.01, (b0 + b1) * 0.5 - 0.15, 18, 0.3, 9, gc2)
+	# Toit pentu de travers + tour avec flèche
+	gable(a0 - 0.1, b0 - 0.1, a1 + 0.1, b1 + 0.1, wh, wh + 26, _d.accent.darkened(0.45))
+	var ta := a1 - 0.05
+	var tb := b0 + 0.35
+	cylinder(ta, tb, 0.32, 0, wh + 22, wall.lightened(0.05))
+	var tg: Color = flick.call(7)
+	dot(lp(ta, tb, wh + 12) + Vector2(-2, 0), 2.5, tg)
+	cone(ta, tb, 0.4, wh + 22, wh + 52, _d.accent.darkened(0.35), _d.accent.darkened(0.5), 0.0, 8)
+	if fv:
+		_haunted_yard()
+	# Chauves-souris qui tournent autour de la tour
+	if _on:
+		for k in 3:
+			var ang := _t * 1.3 + k * TAU / 3.0
+			var bp := lp(ta, tb, wh + 40 + sin(_t * 3.0 + k) * 4.0) + Vector2(cos(ang) * 22.0, sin(ang) * 8.0)
+			var flap := 3.0 * sin(_t * 14.0 + k)
+			poly([bp, bp + Vector2(-6, -2 - flap), bp + Vector2(-3, 1)], Color("1e1e1e"))
+			poly([bp, bp + Vector2(6, -2 - flap), bp + Vector2(3, 1)], Color("1e1e1e"))
+			dot(bp, 1.4, Color("1e1e1e"))
+	# Brume au sol
+	for k in 3:
+		var fx := fmod(_t * 0.15 + k * 0.33, 1.0)
+		dot(lp(0.3 + fx * (_w - 0.6), _dp - 0.3, 2), 7.0, Color(1, 1, 1, 0.12))
+	return wh + 56.0
+
+
+static func _haunted_yard() -> void:
+	# Arbre mort (coin avant gauche)
+	var root := lp(0.25, _dp - 0.3, 0)
+	line(root, root + Vector2(1, -26), Color("3e2723"), 3.0)
+	line(root + Vector2(1, -16), root + Vector2(-9, -26), Color("3e2723"), 2.0)
+	line(root + Vector2(1, -22), root + Vector2(9, -34), Color("3e2723"), 1.8)
+	line(root + Vector2(-5, -22), root + Vector2(-7, -31), Color("3e2723"), 1.2)
+	line(root + Vector2(6, -30), root + Vector2(12, -31), Color("3e2723"), 1.2)
+	# Tombes
+	for k in 3:
+		var g := lp(0.8 + k * 0.55, _dp - 0.35 + (k % 2) * 0.12, 0)
+		_ci.draw_rect(Rect2(g + Vector2(-3, -8), Vector2(6, 8)), c(Color("95a5a6")))
+		_ci.draw_circle(g + Vector2(0, -8), 3.0, c(Color("95a5a6")))
+		line(g + Vector2(-1.5, -6), g + Vector2(1.5, -6), Color("636e72"), 0.8)
+	# Grille en fer forgé le long de l'avant
+	for i in 13:
+		var a := lerpf(0.1, _w - 0.1, i / 12.0)
+		line(lp(a, _dp - 0.05, 0), lp(a, _dp - 0.05, 9), Color("2d3436"), 1.0)
+	line(lp(0.1, _dp - 0.05, 7), lp(_w - 0.1, _dp - 0.05, 7), Color("2d3436"), 1.0)
 
 
 static func _flume() -> float:
