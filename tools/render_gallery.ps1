@@ -31,7 +31,17 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
 function Find-Godot {
-	if ($Godot -and (Test-Path $Godot)) { return $Godot }
+	if ($Godot -and (Test-Path $Godot)) {
+		# Un dossier a été donné : on cherche l'exécutable de Godot dedans
+		if (Test-Path $Godot -PathType Container) {
+			$found = Get-ChildItem -Path $Godot -Recurse -Depth 2 -Filter "*.exe" -ErrorAction SilentlyContinue |
+				Where-Object { $_.Name -like "*godot*" } |
+				Sort-Object { $_.Name -notlike "*console*" }, Name -Descending | Select-Object -First 1
+			if ($found) { return $found.FullName }
+			throw "Aucun exécutable Godot trouvé dans $Godot"
+		}
+		return $Godot
+	}
 	if ($env:GODOT -and (Test-Path $env:GODOT)) { return $env:GODOT }
 	$cmd = Get-Command godot -ErrorAction SilentlyContinue
 	if ($cmd) { return $cmd.Source }
@@ -39,7 +49,7 @@ function Find-Godot {
 		"C:\Godot", "D:\Godot", "C:\Program Files\Godot", "$env:LOCALAPPDATA\Programs")
 	foreach ($d in $dirs) {
 		if (-not (Test-Path $d)) { continue }
-		$exe = Get-ChildItem -Path $d -Recurse -Depth 2 -Filter "Godot_v4*_win64*.exe" -ErrorAction SilentlyContinue |
+		$exe = Get-ChildItem -Path $d -Recurse -Depth 2 -Filter "*odot*.exe" -ErrorAction SilentlyContinue |
 			Sort-Object { $_.Name -notlike "*console*" }, Name -Descending | Select-Object -First 1
 		if ($exe) { return $exe.FullName }
 	}
