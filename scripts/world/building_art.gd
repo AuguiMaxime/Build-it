@@ -916,9 +916,17 @@ static func _coaster(loop: bool) -> float:
 	var mb := 0.35
 	for i in n:
 		var a := float(i) / n * TAU
-		var la := _w * 0.5 + cos(a) * (_w * 0.5 - ma)
-		var lb := _dp * 0.5 + sin(a) * (_dp * 0.5 - mb)
+		var rr := 1.0
 		var h := 9.0 + maxf(0.0, sin(a * 2.0 + 0.6)) * 34.0 * h_scale + maxf(0.0, sin(a * 3.0 - 1.0)) * 14.0 * h_scale
+		if _d.id == &"wild_mouse":
+			# Virages en épingle : tracé en fleur, plateau surélevé
+			rr = 1.0 - 0.22 * (0.5 + 0.5 * cos(a * 4.0))
+			h = 9.0 + clampf(sin(a + 0.3) * 2.5, 0.0, 1.0) * 26.0 * h_scale
+		elif _d.id == &"hyper_coaster":
+			# Une seule très grande chute, puis des bosses
+			h = 9.0 + pow(maxf(0.0, sin(a + 0.5)), 3.0) * 48.0 * h_scale + maxf(0.0, sin(a * 4.0 + 1.0)) * 8.0 * h_scale
+		var la := _w * 0.5 + cos(a) * (_w * 0.5 - ma) * rr
+		var lb := _dp * 0.5 + sin(a) * (_dp * 0.5 - mb) * rr
 		pts.append(Vector2(la, lb))
 		hs.append(h)
 	# Supports en treillis
@@ -941,10 +949,12 @@ static func _coaster(loop: bool) -> float:
 		var q := pts[i % n]
 		rail.append(lp(q.x, q.y, hs[i % n]))
 		rail2.append(lp(q.x, q.y, hs[i % n] + 3.5))
+	# Poutre colorée + traverses + deux rails en acier
+	_ci.draw_polyline(rail, c(_d.color.darkened(0.3)), 4.0, true)
 	for i in range(0, n, 2):
-		line(rail[i], rail2[i], _d.color.darkened(0.4), 1.5)
-	_ci.draw_polyline(rail, c(_d.color.darkened(0.25)), 3.0, true)
-	_ci.draw_polyline(rail2, c(_d.color), 2.5, true)
+		line(rail[i], rail2[i], _d.color.darkened(0.45), 1.5)
+	_ci.draw_polyline(rail2, c(Color("7f8c8d")), 2.5, true)
+	_ci.draw_polyline(rail2, c(Color("ecf0f1")), 1.0, true)
 	var top := 0.0
 	for h in hs:
 		top = maxf(top, h)
@@ -964,8 +974,19 @@ static func _coaster(loop: bool) -> float:
 		_ci.draw_polyline(ring_pts, c(_d.color.lightened(0.1)), 2.5, true)
 		top = maxf(top, 9 + 2 * R)
 	# Gare sur la façade
-	box(_w * 0.5 - 0.5, _dp - 0.75, _w * 0.5 + 0.5, _dp - 0.1, 0, 12, Color("dfe6e9"))
-	gable(_w * 0.5 - 0.6, _dp - 0.85, _w * 0.5 + 0.6, _dp, 12, 21, _d.color)
+	var sa := _w * 0.5
+	box(sa - 0.6, _dp - 0.75, sa + 0.6, _dp - 0.1, 0, 4, Color("bdc3c7"))
+	box(sa - 0.45, _dp - 0.7, sa + 0.45, _dp - 0.45, 4, 13, Color("dfe6e9"))
+	if face_visible(Vector2i(0, 1)):
+		face_b(_dp - 0.45 + 0.01, sa - 0.4, sa + 0.4, 6, 11, Color("a8e6ef"))
+	for s in [-0.55, 0.55]:
+		line(lp(sa + s, _dp - 0.15, 4), lp(sa + s, _dp - 0.15, 14), Color("7f8c8d"), 1.5)
+	box(sa - 0.65, _dp - 0.85, sa + 0.65, _dp, 14, 17, _d.color)
+	if face_visible(Vector2i(0, 1)):
+		for k in 6:
+			if k % 2 == 0:
+				face_b(_dp + 0.005, sa - 0.65 + k * 0.2167, sa - 0.65 + (k + 1) * 0.2167, 14, 17, _d.accent)
+	gable(sa - 0.6, _dp - 0.85, sa + 0.6, _dp, 17, 24, _d.color)
 	sign_board(lp(_w * 0.5, _dp - 0.4, 30), 12)
 	# Train
 	var pos := (_t * 0.1) if _on else 0.22
@@ -977,10 +998,19 @@ static func _coaster(loop: bool) -> float:
 		var q := pts[i0].lerp(pts[i1], w)
 		var h := lerpf(hs[i0], hs[i1], w)
 		var col := _d.accent if k == 0 else _d.accent.darkened(0.12)
-		var at := lp(q.x, q.y, h + 10)
-		_ci.draw_rect(Rect2(at + Vector2(-5, -2), Vector2(10, 7)), c(col))
-		_ci.draw_rect(Rect2(at + Vector2(-5, 3), Vector2(10, 2)), c(col.darkened(0.4)))
-		person(at, [Color("ff7675"), Color("74b9ff")][k % 2])
+		var at := lp(q.x, q.y, h + 9)
+		var nq := pts[i1]
+		var dir := (lp(nq.x, nq.y, hs[i1]) - lp(q.x, q.y, h)).normalized()
+		if dir == Vector2.ZERO:
+			dir = Vector2.RIGHT
+		# Caisse, siège sombre, passager ; nez arrondi sur la voiture de tête
+		_ci.draw_rect(Rect2(at + Vector2(-5, -1), Vector2(10, 6)), c(col))
+		_ci.draw_rect(Rect2(at + Vector2(-5, 4), Vector2(10, 1.5)), c(Color("2d3436")))
+		_ci.draw_rect(Rect2(at + Vector2(-3, -3), Vector2(6, 2.5)), c(Color("2d3436")))
+		if k == 0:
+			dot(at + Vector2(dir.x * 5.0, 2 + dir.y * 3.0), 3.2, col.lightened(0.1))
+			dot(at + Vector2(dir.x * 6.5, 1.5 + dir.y * 3.0), 1.0, Color("fff59d"))
+		person(at + Vector2(0, -1), [Color("ff7675"), Color("74b9ff")][k % 2])
 	return top + 14.0
 
 
