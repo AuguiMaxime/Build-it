@@ -4,10 +4,20 @@ extends Node
 
 signal objective_completed(index: int, reward: int)
 signal campaign_won
+## Mission de campagne
+signal mission_won(stars: int)
+signal mission_lost
+signal mission_goal_done(text: String)
 
 var world: IsoWorld
 var index: int = 0
 var won := false
+
+## Mission en cours (vide en jeu libre)
+var mission: Dictionary = {}
+var goals_done: Array = [] ## bool par objectif de mission (acquis une fois atteint)
+var mission_over := false
+var mission_result := 0 ## étoiles obtenues (0 = perdu ou pas fini)
 
 ## Chaque objectif : texte, récompense, condition (Callable -> bool),
 ## progression optionnelle (Callable -> String).
@@ -70,6 +80,101 @@ func _ready() -> void:
 func reset() -> void:
 	index = 0
 	won = false
+	mission = {}
+	goals_done = []
+	mission_over = false
+	mission_result = 0
+
+
+func start_mission(m: Dictionary) -> void:
+	mission = m
+	goals_done = []
+	for g in m.goals:
+		goals_done.append(false)
+	mission_over = false
+	mission_result = 0
+
+
+func in_mission() -> bool:
+	return not mission.is_empty()
+
+
+## Jours restants avant la date limite (le dernier jour compte)
+func days_left() -> int:
+	return int(mission.get("days", 0)) - GameState.day + 1
+
+
+## Étoiles si la mission était gagnée aujourd'hui
+func stars_if_won_now() -> int:
+	var limit := float(mission.get("days", 1))
+	var used := float(GameState.day)
+	if used <= limit * 0.5:
+		return 3
+	if used <= limit * 0.75:
+		return 2
+	return 1
+
+
+## Objectifs de la mission : [{text, progress, done}]
+func mission_status() -> Array:
+	var out := []
+	for i in mission.get("goals", []).size():
+		var g: Dictionary = mission.goals[i]
+		out.append({"text": Campaigns.goal_text(g), "progress": goal_progress(g),
+			"done": i < goals_done.size() and goals_done[i]})
+	return out
+
+
+func goal_value(g: Dictionary) -> float:
+	match String(g.type):
+		"visitors": return GameState.visitors_in_park
+		"visitors_total": return GameState.visitors_total
+		"stars": return GameState.stars()
+		"money": return GameState.money
+		"profit": return GameState.net_yesterday()
+		"rides": return _count_kind(BuildingData.Kind.RIDE) - world.enclosure_count()
+		"distinct_rides": return _distinct_rides()
+		"animals": return world.enclosure_count()
+		"welfare": return world.average_welfare() if world.enclosure_count() > 0 else 0.0
+		"reviews": return GameState.review_score() if GameState.review_count >= 20 else 0.0
+		"land": return world.owned_chunks.size()
+		"gauge": return GameState.rating(g.key)
+	return 0.0
+
+
+func goal_progress(g: Dictionary) -> String:
+	var v := goal_value(g)
+	match String(g.type):
+		"money", "profit":
+			return "%s / %s" % [UiTheme.money(int(v)), UiTheme.money(int(g.target))]
+		"stars", "reviews":
+			if g.type == "reviews" and GameState.review_count < 20:
+				return "%d/20 avis" % GameState.review_count
+			return ("%.1f / %.1f" % [v, float(g.target)]).replace(".", ",")
+	return "%d / %d" % [int(v), int(g.target)]
+
+
+func _check_mission() -> void:
+	if mission_over:
+		return
+	var all_done := true
+	for i in mission.goals.size():
+		if not goals_done[i] and goal_value(mission.goals[i]) >= float(mission.goals[i].target):
+			goals_done[i] = true
+			mission_goal_done.emit(Campaigns.goal_text(mission.goals[i]))
+		all_done = all_done and goals_done[i]
+	if all_done:
+		mission_over = true
+		mission_result = stars_if_won_now()
+		mission_won.emit(mission_result)
+
+
+## Appelé à chaque nouveau jour : la date limite est-elle dépassée ?
+func on_day_passed() -> void:
+	if in_mission() and not mission_over and days_left() <= 0:
+		mission_over = true
+		mission_result = 0
+		mission_lost.emit()
 
 
 func count() -> int:
@@ -81,6 +186,10 @@ func current() -> Dictionary:
 
 
 func current_text() -> String:
+	if in_mission():
+		if mission_over:
+			return "Mission réussie !" if mission_result > 0 else "Mission échouée"
+		return "%s — %d jour(s) restant(s)" % [mission.name, days_left()]
 	if won or index >= _goals.size():
 		return "Parc légendaire ! Jeu libre."
 	var g := _goals[index]
@@ -97,6 +206,9 @@ func _process(delta: float) -> void:
 	if _check_timer > 0.0:
 		return
 	_check_timer = 0.5
+	if in_mission():
+		_check_mission()
+		return
 	if index < _goals.size() and _goals[index].check.call():
 		var reward: int = _goals[index].reward
 		GameState.earn(reward, "objectifs")

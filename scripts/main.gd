@@ -1,11 +1,17 @@
 extends Node2D
-## Point d'entrée : relie le monde, la caméra, le contrôleur de construction et l'interface.
-## Gère aussi le chargement et la sauvegarde automatique.
+## Partie en cours : relie le monde, la caméra, le contrôleur de construction et l'interface.
+## Deux modes (voir Progress) : jeu libre, ou mission de campagne (carte, bonus/malus,
+## objectifs et date limite). Gère la sauvegarde automatique et le retour au menu.
+
+const MENU_SCENE := "res://scenes/menu.tscn"
+const TOKENS_PER_DAY := 1
 
 @onready var world: IsoWorld = $World
 @onready var camera: TouchCamera = $Camera
 @onready var controller: BuildController = $BuildController
 @onready var hud: Hud = $HUD
+
+var _mission: Dictionary = {}
 
 
 func _ready() -> void:
@@ -13,17 +19,39 @@ func _ready() -> void:
 	# Sur mobile, on veut pouvoir sauvegarder avant que l'OS ferme l'appli.
 	get_tree().auto_accept_quit = false
 
+	_mission = Progress.current_mission()
+	GameState.reset()
+	GameState.active = true
+	Objectives.reset()
 	Objectives.world = world
-	var loaded := SaveGame.load_into(world)
+	if not _mission.is_empty():
+		GameState.apply_mission(_mission)
+		Objectives.start_mission(_mission)
+		TerrainGen.apply_theme(world, _mission.terrain)
+
+	var loaded := false
+	if Progress.fresh_start:
+		SaveGame.delete()
+		Progress.fresh_start = false
+	else:
+		loaded = SaveGame.load_into(world)
+	if not loaded and not _mission.is_empty():
+		TerrainGen.generate(world, _mission)
+		GameState.apply_mission(_mission)
 
 	controller.setup(world, camera)
 	hud.setup(world, controller)
 	camera.ui_blocker = hud.is_over_ui
 	hud.save_requested.connect(_save.bind(true))
 	hud.new_game_requested.connect(_new_game)
+	hud.menu_requested.connect(_to_menu)
+	hud.next_mission_requested.connect(_next_mission)
 	GameState.day_passed.connect(_on_day_passed)
 	Objectives.objective_completed.connect(_on_objective_completed)
 	Objectives.campaign_won.connect(_on_campaign_won)
+	Objectives.mission_won.connect(_on_mission_won)
+	Objectives.mission_lost.connect(_on_mission_lost)
+	Objectives.mission_goal_done.connect(func(t: String) -> void: GameState.notify.emit("Objectif rempli : %s" % t))
 
 	# Bornes de la caméra = étendue de la carte iso
 	var poly := world.footprint_polygon(Vector2i.ZERO, IsoWorld.MAP_SIZE)
@@ -34,16 +62,19 @@ func _ready() -> void:
 
 	if loaded:
 		GameState.notify.emit("Partie chargée — jour %d" % GameState.day)
-		if SaveGame.last_offline_gain > 0:
+		if SaveGame.last_offline_gain > 0 and _mission.is_empty():
 			hud.show_dialog("Bon retour !",
 				"Pendant vos %d minutes d'absence, le parc a rapporté %d $." % [SaveGame.last_offline_minutes, SaveGame.last_offline_gain])
+		if Objectives.mission_over:
+			hud.show_mission_end(_mission, Objectives.mission_result, 0)
+	elif not _mission.is_empty():
+		hud.show_briefing(_mission)
 	else:
-		hud.show_dialog("Bienvenue dans Build-it !",
+		hud.show_dialog("Jeu libre",
 			"Vous héritez d'un terrain et de %d $.\n\n" % GameState.money
 			+ "Tracez des chemins depuis l'entrée rouge et construisez des attractions : "
 			+ "elles attirent le public et le rendent heureux. Les boutiques et stands rapportent l'argent.\n\n"
-			+ "Ouvrez « Stats » pour voir ce qui manque à votre parc, achetez des terrains pour l'agrandir, "
-			+ "et suivez les objectifs pour devenir un parc légendaire !")
+			+ "Chaque jour joué rapporte un ticket d'or : dépensez-les dans la Boutique pour débloquer de nouveaux bâtiments.")
 
 
 func _notification(what: int) -> void:
@@ -52,8 +83,7 @@ func _notification(what: int) -> void:
 			# Bouton retour Android : ferme d'abord un panneau ouvert.
 			if hud.close_panels():
 				return
-			_save(false)
-			get_tree().quit()
+			_to_menu()
 		NOTIFICATION_WM_CLOSE_REQUEST:
 			_save(false)
 			get_tree().quit()
@@ -62,6 +92,9 @@ func _notification(what: int) -> void:
 
 
 func _on_day_passed(_day: int) -> void:
+	if not Objectives.mission_over:
+		Progress.add_tokens(TOKENS_PER_DAY)
+	Objectives.on_day_passed()
 	_save(false)
 
 
@@ -74,7 +107,8 @@ func _save(manual: bool) -> void:
 
 
 func _on_objective_completed(_index: int, reward: int) -> void:
-	GameState.notify.emit("Objectif atteint ! +%d $" % reward)
+	Progress.add_tokens(2)
+	GameState.notify.emit("Objectif atteint ! +%d $ et 2 tickets d'or" % reward)
 
 
 func _on_campaign_won() -> void:
@@ -83,8 +117,43 @@ func _on_campaign_won() -> void:
 	_save(false)
 
 
+func _on_mission_won(stars: int) -> void:
+	var gained := Progress.record_mission(_mission, stars)
+	GameState.set_speed(1.0)
+	hud.show_mission_end(_mission, stars, gained)
+	_save(false)
+
+
+func _on_mission_lost() -> void:
+	GameState.set_speed(0.0)
+	hud.show_mission_end(_mission, 0, 0)
+	_save(false)
+
+
 func _new_game() -> void:
-	SaveGame.delete()
-	GameState.reset()
-	Objectives.reset()
+	if _mission.is_empty():
+		Progress.start_sandbox(true)
+	else:
+		Progress.start_mission(_mission.id, true)
+	_reload()
+
+
+func _next_mission() -> void:
+	var nxt := Campaigns.next_mission(_mission.get("id", ""))
+	if nxt.is_empty():
+		_to_menu()
+		return
+	Progress.start_mission(nxt.id, true)
+	_reload()
+
+
+func _reload() -> void:
+	GameState.set_speed(1.0)
 	get_tree().reload_current_scene()
+
+
+func _to_menu() -> void:
+	_save(false)
+	GameState.set_speed(1.0)
+	GameState.active = false
+	get_tree().change_scene_to_file(MENU_SCENE)

@@ -3,14 +3,17 @@ extends Node2D
 ## Personnel du parc qui circule sur les chemins.
 ## - Agent d'entretien : ramasse les déchets.
 ## - Mécanicien : répare les pannes, puis entretient les attractions usées.
+## - Soigneur : nourrit les animaux du zoo.
 
-enum Role { CLEANER, MECHANIC }
+enum Role { CLEANER, MECHANIC, KEEPER }
 enum State { IDLE, WALKING, WORKING }
 
 const SPEED := 50.0
 const CLEAN_TIME := 1.0
 const REPAIR_TIME := 5.0
 const INSPECT_BELOW := 80.0 ## le mécanicien entretient sous cet état
+const FEED_TIME := 3.0
+const FEED_BELOW := 70.0 ## le soigneur nourrit les enclos sous ce niveau
 
 var role: Role
 var world: IsoWorld
@@ -34,7 +37,10 @@ func setup(w: IsoWorld, r: Role, start: Vector2i) -> void:
 
 
 static func role_key(r: Role) -> String:
-	return "cleaner" if r == Role.CLEANER else "mechanic"
+	match r:
+		Role.CLEANER: return "cleaner"
+		Role.KEEPER: return "keeper"
+	return "mechanic"
 
 
 func _process(delta: float) -> void:
@@ -78,10 +84,34 @@ func _walk(delta: float) -> void:
 
 
 func _find_job() -> void:
-	if role == Role.CLEANER:
-		_find_litter()
-	else:
-		_find_repair()
+	match role:
+		Role.CLEANER: _find_litter()
+		Role.KEEPER: _find_feeding()
+		_: _find_repair()
+
+
+func _find_feeding() -> void:
+	var best: Building = null
+	var best_fed := FEED_BELOW
+	for b in world.buildings:
+		if not b.data.is_enclosure() or b.keeper_assigned or not b.data.needs.has("nourriture"):
+			continue
+		if b.fed < best_fed:
+			var acc := world.access_cells(b)
+			if acc.is_empty():
+				continue
+			var p := world.find_path(cell, acc[0])
+			if p.is_empty():
+				continue
+			best = b
+			best_fed = b.fed
+			_path = p
+	if best == null:
+		_wander()
+		return
+	best.keeper_assigned = true
+	_job_building = best
+	_go(_path)
 
 
 func _find_litter() -> void:
@@ -169,6 +199,12 @@ func _start_work() -> void:
 		_release_job()
 		state = State.IDLE
 		_think = 0.3
+	elif role == Role.KEEPER:
+		if is_instance_valid(_job_building):
+			state = State.WORKING
+			_work_left = FEED_TIME
+		else:
+			state = State.IDLE
 	else:
 		if is_instance_valid(_job_building):
 			state = State.WORKING
@@ -180,6 +216,9 @@ func _start_work() -> void:
 func _finish_job() -> void:
 	if role == Role.CLEANER:
 		world.clean(cell)
+	elif role == Role.KEEPER:
+		if is_instance_valid(_job_building):
+			_job_building.fed = 100.0
 	elif is_instance_valid(_job_building):
 		var was_broken := _job_building.broken
 		_job_building.repair()
@@ -194,7 +233,10 @@ func _release_job() -> void:
 	if role == Role.CLEANER and _job_cell.x >= 0:
 		world.unclaim_litter(_job_cell)
 	if is_instance_valid(_job_building):
-		_job_building.mechanic_assigned = false
+		if role == Role.KEEPER:
+			_job_building.keeper_assigned = false
+		else:
+			_job_building.mechanic_assigned = false
 	_job_building = null
 	_job_cell = Vector2i(-1, -1)
 
@@ -205,7 +247,7 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
-	var col := Color("0984e3") if role == Role.CLEANER else Color("d63031")
+	var col := Color("0984e3") if role == Role.CLEANER else (Color("6ab04c") if role == Role.KEEPER else Color("d63031"))
 	draw_circle(Vector2(0, 0), 3.5, Color(0, 0, 0, 0.3))
 	draw_rect(Rect2(-3, -12, 6, 9), col)
 	draw_circle(Vector2(0, -15), 3.2, Color("f5cba7"))

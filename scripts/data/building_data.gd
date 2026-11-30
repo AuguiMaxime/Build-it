@@ -9,7 +9,7 @@ extends Resource
 ## Comportement en jeu
 enum Kind { RIDE, SHOP, SERVICE, DECOR }
 ## Catégorie affichée (onglets, couleurs, jauges)
-enum Category { FAMILY, THRILL, FOOD, DRINK, SHOP, SERVICE, DECOR }
+enum Category { FAMILY, THRILL, FOOD, DRINK, SHOP, SERVICE, DECOR, ZOO }
 
 const CATEGORY_INFO := {
 	Category.FAMILY: {"label": "Familial", "icon": "", "color": Color("ff9f43")},
@@ -19,6 +19,16 @@ const CATEGORY_INFO := {
 	Category.SHOP: {"label": "Boutiques", "icon": "", "color": Color("ff6b9d")},
 	Category.SERVICE: {"label": "Services", "icon": "", "color": Color("c8d6e5")},
 	Category.DECOR: {"label": "Décor", "icon": "", "color": Color("1dd1a1")},
+	Category.ZOO: {"label": "Zoo", "icon": "\ue91d", "color": Color("c8a165")},
+}
+
+## Besoins possibles des animaux (clé -> libellé, icône)
+const NEEDS := {
+	"plantes": {"label": "Végétation autour de l'enclos", "icon": "\uea35"},
+	"eau": {"label": "Bassin, fontaine ou lac à côté", "icon": "\ue798"},
+	"rochers": {"label": "Rochers à proximité", "icon": "\ue564"},
+	"calme": {"label": "Calme : pas de sensations fortes à côté", "icon": "\ue04f"},
+	"nourriture": {"label": "Nourri par un soigneur", "icon": "\ue56c"},
 }
 
 @export var id: StringName
@@ -52,6 +62,12 @@ const CATEGORY_INFO := {
 @export var bin_radius: int = 0 ## > 0 : poubelle, en cases
 @export var leaves_trash := false ## les clients repartent avec un déchet
 
+@export_group("Zoo")
+@export var species: StringName = &"" ## espèce (enclos)
+## Besoins : clé de NEEDS -> quantité (plantes : nombre de végétaux, autres : 1)
+@export var needs: Dictionary = {}
+@export var habitat: Color = Color("8bc34a") ## sol de l'enclos
+
 @export_group("Besoins soulagés")
 @export var hunger_relief: float = 0.0
 @export var thirst_relief: float = 0.0
@@ -70,6 +86,10 @@ func is_usable() -> bool:
 
 func is_ride() -> bool:
 	return kind == Kind.RIDE
+
+
+func is_enclosure() -> bool:
+	return species != &""
 
 
 func sells() -> bool:
@@ -96,6 +116,8 @@ func effect_text() -> String:
 	match category:
 		Category.FAMILY, Category.THRILL:
 			return "Fun +%d · %d places" % [int(appeal), capacity]
+		Category.ZOO:
+			return "Fun +%d · %d besoins" % [int(appeal), needs.size()]
 		Category.FOOD, Category.DRINK, Category.SHOP:
 			return "Vend %d $" % ticket_price
 		Category.DECOR:

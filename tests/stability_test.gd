@@ -3,12 +3,16 @@ extends Node
 ## godot --headless --path . res://tests/stability_test.tscn
 func _ready() -> void:
 	SaveGame.PATH = "user://test_save.json" # ne touche pas à la vraie partie
+	SaveGame.MISSION_PATH = "user://test_save_mission.json"
+	Progress.PATH = "user://test_save_profile.json"
+	Progress.load_profile()
+	Progress.start_sandbox(false)
 	SaveGame.delete()
 	GameState.reset()
-	GameState.money = 30000
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
+	GameState.money = 30000
 	main.get_node("HUD").close_panels()
 	var world: IsoWorld = main.get_node("World")
 	var e := world.entrance_cell

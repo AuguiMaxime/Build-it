@@ -47,6 +47,7 @@ static func compute(world: IsoWorld) -> Dictionary:
 	var ride_ids := {}
 	var has_family := false
 	var has_thrill := false
+	var has_zoo := false
 	var food_thr := 0.0
 	var drink_thr := 0.0
 	var toilet_thr := 0.0
@@ -63,18 +64,24 @@ static func compute(world: IsoWorld) -> Dictionary:
 		var d := b.data
 		var thr := b.throughput()
 		match d.category:
-			BuildingData.Category.FAMILY, BuildingData.Category.THRILL:
+			BuildingData.Category.FAMILY, BuildingData.Category.THRILL, BuildingData.Category.ZOO:
 				if not b.broken:
 					ride_thr += thr
 				appeal += b.appeal() * (0.5 if ride_ids.has(d.id) else 1.0)
 				ride_ids[d.id] = true
 				has_family = has_family or d.category == BuildingData.Category.FAMILY
 				has_thrill = has_thrill or d.category == BuildingData.Category.THRILL
+				has_zoo = has_zoo or d.category == BuildingData.Category.ZOO
 			BuildingData.Category.SHOP:
 				shop_thr += thr
 				shop_cats[d.category] = true
 			BuildingData.Category.DECOR:
-				decor += b.appeal()
+				# La nature sauvage embellit un peu, seulement sur notre terrain
+				if b.natural:
+					if world.is_owned(b.origin):
+						decor += b.appeal() * 0.3
+				else:
+					decor += b.appeal()
 		if d.category in [BuildingData.Category.FOOD, BuildingData.Category.DRINK]:
 			shop_cats[d.category] = true
 		food_thr += thr * maxf(0.0, d.hunger_relief) / 60.0
@@ -98,7 +105,7 @@ static func compute(world: IsoWorld) -> Dictionary:
 	var cov := ride_thr / (v / 35.0)
 	values.fun = 100.0 * (0.5 * minf(1.0, cov) + 0.5 * minf(1.0, appeal / (30.0 + v * 0.6)))
 	values.variety = minf(100.0, ride_ids.size() * 10.0 + (10.0 if has_family else 0.0)
-		+ (15.0 if has_thrill else 0.0) + shop_cats.size() * 5.0)
+		+ (15.0 if has_thrill else 0.0) + (10.0 if has_zoo else 0.0) + shop_cats.size() * 5.0)
 	values.food = 100.0 * minf(1.0, food_thr / (v / 70.0))
 	values.drink = 100.0 * minf(1.0, drink_thr / (v / 60.0))
 	var toilet_cov := minf(1.0, toilet_thr / (v / 90.0))
@@ -153,6 +160,15 @@ static func compute(world: IsoWorld) -> Dictionary:
 		advice.append({"gauge": "reliability", "text": "Attractions usées : embauchez un mécanicien."})
 	if values.shops < OK and GameState.visitors_in_park > 20:
 		advice.append({"gauge": "shops", "text": "Ouvrez des boutiques (ballons, souvenirs) : de l'argent en plus."})
+	for b in world.buildings:
+		if b.data.is_enclosure() and b.welfare < 65.0:
+			var missing: PackedStringArray = []
+			for k in b.data.needs:
+				if b.needs_met.get(k, 1.0) < 0.99:
+					missing.append(BuildingData.NEEDS[k].label.to_lower())
+			if not missing.is_empty():
+				advice.append({"gauge": "happy", "text": "%s : il manque %s." % [b.data.display_name, ", ".join(missing)]})
+				break
 	if advice.is_empty():
 		advice.append({"gauge": "happy", "text": "Votre parc est stable et tourne tout seul ! Pour grandir : achetez du terrain et construisez des attractions plus grandes."})
 	# Les jauges les plus basses d'abord

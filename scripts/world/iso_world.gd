@@ -25,6 +25,15 @@ const BuildingScript := preload("res://scripts/world/building.gd")
 const StaffScript := preload("res://scripts/world/staff.gd")
 const MAX_LITTER := 3 ## déchets max par case
 
+## Terrain naturel
+const T_ROCK := 1
+const T_WATER := 2
+const ROCK_CLEAR_COST := 250 ## dégager un rocher au bulldozer
+const BRIDGE_COST := 60 ## un chemin posé sur l'eau devient un pont
+const ZOO_RADIUS := 3 ## distance (cases) à laquelle un enclos "voit" plantes, eau, rochers
+const NOISE_RADIUS := 5 ## une attraction à sensations plus proche dérange les animaux
+const FEED_DECAY := 1.1 ## nourriture perdue par seconde de jeu (≈ 1,5 jour sans soigneur)
+
 var entrance_cell := Vector2i(MAP_SIZE.x / 2, MAP_SIZE.y - 1)
 var buildings: Array[Building] = []
 var staff: Array[Staff] = []
@@ -44,6 +53,14 @@ var _ratings_timer := 0.0
 var _auto_timer := 3.0
 var _broken_since: Dictionary = {} ## Building -> temps de jeu écoulé depuis la panne
 var _land_layer: Node2D
+var _water_layer: Node2D
+var _water_timer := 0.0
+var _zoo_timer := 1.0
+## Terrain naturel : Vector2i -> T_ROCK / T_WATER
+var terrain: Dictionary = {}
+var _rock_height: Dictionary = {} ## Vector2i -> hauteur (px)
+var _rock_nodes: Dictionary = {} ## Vector2i -> TerrainRock
+var bridges: Dictionary = {} ## Vector2i -> true
 ## Parcelles possédées : Vector2i (coordonnées de parcelle) -> true
 var owned_chunks: Dictionary = {}
 var land_bought := 0
@@ -77,6 +94,11 @@ func _ready() -> void:
 	_grid_layer.visible = false
 	_grid_layer.draw.connect(_draw_grid)
 	add_child(_grid_layer)
+
+	_water_layer = Node2D.new()
+	_water_layer.name = "Water"
+	_water_layer.draw.connect(_draw_water)
+	add_child(_water_layer)
 
 	_land_layer = Node2D.new()
 	_land_layer.name = "Land"
@@ -130,6 +152,15 @@ func _process(delta: float) -> void:
 	if _auto_timer <= 0.0:
 		_auto_timer = 3.0
 		_auto_manage(3.0)
+	_zoo_timer -= delta
+	if _zoo_timer <= 0.0:
+		_zoo_timer = 1.0
+		update_zoo(1.0)
+	if not terrain.is_empty() or not bridges.is_empty():
+		_water_timer -= delta
+		if _water_timer <= 0.0:
+			_water_timer = 0.12
+			_water_layer.queue_redraw()
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0:
 		_spawn_timer = _spawn_interval()
@@ -171,7 +202,7 @@ func is_walkable(cell: Vector2i) -> bool:
 
 
 func is_free(cell: Vector2i, ignore: Building = null) -> bool:
-	if not in_bounds(cell) or not is_owned(cell) or is_walkable(cell):
+	if not in_bounds(cell) or not is_owned(cell) or is_walkable(cell) or terrain.has(cell):
 		return false
 	var occ: Building = _occupied.get(cell)
 	return occ == null or occ == ignore
@@ -300,6 +331,18 @@ func place_building(data: BuildingData, origin: Vector2i, free := false, rot := 
 
 
 func place_path(cell: Vector2i) -> bool:
+	if terrain.get(cell, 0) == T_WATER and is_owned(cell) and not _occupied.has(cell):
+		# Pont : plus cher qu'une allée normale
+		if not GameState.spend(BRIDGE_COST, "construction"):
+			return false
+		terrain.erase(cell)
+		bridges[cell] = true
+		_set_walkable(cell, TILE_PATH)
+		_water_layer.queue_redraw()
+		return true
+	if terrain.get(cell, 0) == T_ROCK and is_owned(cell):
+		GameState.notify.emit("Rochers : dégagez-les avec Détruire (%s)" % UiTheme.money(ROCK_CLEAR_COST))
+		return false
 	if not is_free(cell):
 		if in_bounds(cell) and not is_owned(cell) and not is_walkable(cell):
 			GameState.notify.emit("Terrain non acheté")
@@ -315,6 +358,22 @@ func bulldoze(cell: Vector2i) -> bool:
 	var b := building_at(cell)
 	if b:
 		demolish(b)
+		return true
+	if terrain.get(cell, 0) == T_ROCK:
+		if not is_owned(cell):
+			GameState.notify.emit("Terrain non acheté")
+			return false
+		if not GameState.spend(ROCK_CLEAR_COST, "terrain"):
+			return false
+		remove_rock(cell)
+		return true
+	if bridges.has(cell):
+		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
+		_astar.set_point_solid(cell, true)
+		bridges.erase(cell)
+		terrain[cell] = T_WATER
+		clean(cell)
+		_water_layer.queue_redraw()
 		return true
 	if is_walkable(cell) and cell != entrance_cell:
 		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
@@ -382,7 +441,8 @@ func chunk_count() -> Vector2i:
 
 
 func land_price() -> int:
-	return int(round(LAND_BASE_PRICE * pow(LAND_PRICE_GROWTH, land_bought) / 100.0)) * 100
+	var mult := float(GameState.mod("land_price", 1.0))
+	return int(round(LAND_BASE_PRICE * pow(LAND_PRICE_GROWTH, land_bought) * mult / 100.0)) * 100
 
 
 ## Achetable : dans la carte, pas encore à nous, voisine d'une parcelle possédée.
@@ -483,12 +543,14 @@ func restore_path(cell: Vector2i) -> void:
 
 ## Capacité du parc : ce sont les attractions qui font venir le public.
 func max_visitors() -> int:
-	return 8 + int(GameState.ride_appeal * 0.9 + GameState.popularity * 1.0)
+	var f := sqrt(GameState.traffic_factor())
+	return 8 + int((GameState.ride_appeal * 0.9 + GameState.popularity * 1.0) * f)
 
 
 func _spawn_interval() -> float:
 	# Plus le parc est populaire, plus les visiteurs arrivent vite.
-	var base := lerpf(6.0, 0.6, GameState.popularity / 100.0)
+	# Week-ends, beau temps et bonus de mission font venir plus de monde.
+	var base := lerpf(6.0, 0.6, GameState.popularity / 100.0) / maxf(0.2, GameState.traffic_factor())
 	# Une entrée plus chère que le "juste prix" décourage.
 	var over := maxf(0.0, GameState.entry_fee - GameState.fair_entry_fee())
 	return base * (1.0 + over / 6.0)
@@ -538,7 +600,11 @@ func _auto_manage(dt: float) -> void:
 				trash_shops += 1
 		var want_mech := ceili(rides / 5.0)
 		var want_clean := ceili(path_cells().size() / 45.0) if trash_shops > 0 else 0
-		if staff_count(Staff.Role.MECHANIC) < want_mech and GameState.money > 400:
+		var want_keep := ceili(enclosure_count(true) / 4.0)
+		if staff_count(Staff.Role.KEEPER) < want_keep and GameState.money > 300:
+			hire(Staff.Role.KEEPER)
+			GameState.notify.emit("Soigneur embauché automatiquement")
+		elif staff_count(Staff.Role.MECHANIC) < want_mech and GameState.money > 400:
 			hire(Staff.Role.MECHANIC)
 			GameState.notify.emit("Mécanicien embauché automatiquement")
 		elif staff_count(Staff.Role.CLEANER) < want_clean and GameState.money > 300:
@@ -583,6 +649,211 @@ func _draw_grid() -> void:
 ## Coin "haut" d'une case (intersection de la grille)
 func _corner(c: Vector2i) -> Vector2:
 	return cell_center(c) + Vector2(0, -TILE_SIZE.y * 0.5)
+
+
+# --- Terrain naturel ------------------------------------------------------------------
+
+func add_rock(cell: Vector2i, height: float, snow := false) -> void:
+	if not in_bounds(cell) or _occupied.has(cell) or is_walkable(cell):
+		return
+	terrain[cell] = T_ROCK
+	_rock_height[cell] = height
+	var r := TerrainRock.new()
+	r.setup(cell_center(cell) + Vector2(0, TILE_SIZE.y * 0.5), height, absi(hash(cell)), snow or height >= 40.0)
+	objects.add_child(r)
+	_rock_nodes[cell] = r
+
+
+func remove_rock(cell: Vector2i) -> void:
+	terrain.erase(cell)
+	_rock_height.erase(cell)
+	if _rock_nodes.has(cell):
+		_rock_nodes[cell].queue_free()
+		_rock_nodes.erase(cell)
+
+
+func add_water(cell: Vector2i) -> void:
+	if not in_bounds(cell) or _occupied.has(cell) or is_walkable(cell):
+		return
+	terrain[cell] = T_WATER
+
+
+## Arbre sauvage de la carte (gratuit, rien à rembourser si on le coupe)
+func add_tree(cell: Vector2i) -> void:
+	if not in_bounds(cell) or terrain.has(cell) or _occupied.has(cell) or is_walkable(cell):
+		return
+	var d := Catalog.get_by_id(&"palm" if ground.modulate.b < 0.95 else &"tree")
+	var b: Building = BuildingScript.new()
+	b.setup(d, cell, self, false, 0)
+	b.natural = true
+	_occupied[cell] = b
+	objects.add_child(b)
+	buildings.append(b)
+
+
+## À appeler après une génération ou un chargement de terrain
+func terrain_changed() -> void:
+	_water_layer.queue_redraw()
+	buildings_changed.emit()
+
+
+func clear_terrain() -> void:
+	for c in _rock_nodes:
+		_rock_nodes[c].queue_free()
+	_rock_nodes.clear()
+	_rock_height.clear()
+	terrain.clear()
+	bridges.clear()
+	_water_layer.queue_redraw()
+
+
+func terrain_to_save() -> Array:
+	var out := []
+	for c in terrain:
+		out.append([c.x, c.y, terrain[c], int(_rock_height.get(c, 0))])
+	return out
+
+
+func bridges_to_save() -> Array:
+	var out := []
+	for c in bridges:
+		out.append([c.x, c.y])
+	return out
+
+
+func restore_terrain(arr: Array, bridge_arr: Array) -> void:
+	clear_terrain()
+	for e in arr:
+		var c := Vector2i(int(e[0]), int(e[1]))
+		if int(e[2]) == T_ROCK:
+			add_rock(c, float(e[3]))
+		else:
+			add_water(c)
+	for e in bridge_arr:
+		bridges[Vector2i(int(e[0]), int(e[1]))] = true
+	terrain_changed()
+
+
+func _draw_water() -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	var hw := TILE_SIZE.x * 0.5
+	var hh := TILE_SIZE.y * 0.5
+	var deep := Color("2e86de")
+	var shallow := Color("54a0ff")
+	var cells: Array = []
+	for c in terrain:
+		if terrain[c] == T_WATER:
+			cells.append(c)
+	cells.append_array(bridges.keys())
+	for c in cells:
+		var p := cell_center(c)
+		var poly := PackedVector2Array([p + Vector2(0, -hh), p + Vector2(hw, 0), p + Vector2(0, hh), p + Vector2(-hw, 0)])
+		var k := 0.5 + 0.5 * sin(t * 1.3 + c.x * 0.7 + c.y * 0.4)
+		_water_layer.draw_colored_polygon(poly, deep.lerp(shallow, k * 0.5))
+		# Berges : bord sableux là où la case voisine n'est pas de l'eau
+		var dirs := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+		for i in 4:
+			var nb: Vector2i = c + dirs[i]
+			if terrain.get(nb, 0) != T_WATER and not bridges.has(nb) and in_bounds(nb):
+				_water_layer.draw_line(poly[i], poly[(i + 1) % 4], Color("e8d9a8"), 3.0)
+		# Reflets qui ondulent
+		if (c.x * 7 + c.y * 13) % 3 == 0:
+			var q := p + Vector2(sin(t + c.y) * 8.0, cos(t * 0.8 + c.x) * 3.0)
+			_water_layer.draw_line(q + Vector2(-6, 0), q + Vector2(6, 0), Color(1, 1, 1, 0.35), 1.5)
+		if bridges.has(c):
+			# Tablier en bois du pont
+			var deck := PackedVector2Array([p + Vector2(0, -hh * 0.9), p + Vector2(hw * 0.9, 0), p + Vector2(0, hh * 0.9), p + Vector2(-hw * 0.9, 0)])
+			_water_layer.draw_colored_polygon(deck, Color("a1784c"))
+			for j in range(1, 6):
+				var a := deck[0].lerp(deck[3], j / 6.0)
+				var b := deck[1].lerp(deck[2], j / 6.0)
+				_water_layer.draw_line(a, b, Color("7a5530"), 1.0)
+			_water_layer.draw_polyline(PackedVector2Array([deck[3], deck[2], deck[1]]), Color("6d4c2a"), 2.0)
+
+
+# --- Zoo --------------------------------------------------------------------------------
+
+func enclosure_count(needing_food := false) -> int:
+	var n := 0
+	for b in buildings:
+		if b.data.is_enclosure() and (not needing_food or b.data.needs.has("nourriture")):
+			n += 1
+	return n
+
+
+## Bien-être moyen des animaux (100 s'il n'y en a pas)
+func average_welfare() -> float:
+	var s := 0.0
+	var n := 0
+	for b in buildings:
+		if b.data.is_enclosure():
+			s += b.welfare
+			n += 1
+	return 100.0 if n == 0 else s / n
+
+
+## Met à jour la nourriture et le bien-être de chaque enclos.
+func update_zoo(dt: float) -> void:
+	for b in buildings:
+		if not b.data.is_enclosure():
+			continue
+		if b.data.needs.has("nourriture"):
+			b.fed = maxf(0.0, b.fed - FEED_DECAY * dt)
+		b.needs_met = zoo_needs(b)
+		var target := 0.0
+		for k in b.needs_met:
+			target += b.needs_met[k]
+		target = 100.0 * target / maxf(1.0, b.needs_met.size())
+		b.welfare = move_toward(b.welfare, target, 4.0 * dt)
+
+
+## Besoins remplis d'un enclos : clé -> 0..1
+func zoo_needs(b: Building) -> Dictionary:
+	var out := {}
+	var plants := 0
+	var water := false
+	var rocks := false
+	var noisy := false
+	var o := b.origin
+	var f := b.fsize()
+	for other in buildings:
+		if other == b:
+			continue
+		var d := _rect_distance(o, f, other.origin, other.fsize())
+		var art := other.data.art
+		if d <= ZOO_RADIUS:
+			if art in [&"tree", &"palm", &"hedge", &"flowers", &"garden", &"arch"]:
+				plants += 1
+			elif art in [&"pond", &"fountain"]:
+				water = true
+			elif art in [&"rocks", &"statue"]:
+				rocks = true
+		if d <= NOISE_RADIUS and other.data.category == BuildingData.Category.THRILL:
+			noisy = true
+	# Eau et rochers naturels de la carte
+	if not (water and rocks):
+		for x in range(o.x - ZOO_RADIUS, o.x + f.x + ZOO_RADIUS):
+			for y in range(o.y - ZOO_RADIUS, o.y + f.y + ZOO_RADIUS):
+				var t: int = terrain.get(Vector2i(x, y), 0)
+				if t == T_WATER:
+					water = true
+				elif t == T_ROCK:
+					rocks = true
+	for k in b.data.needs:
+		match k:
+			"plantes": out[k] = minf(1.0, plants / float(b.data.needs[k]))
+			"eau": out[k] = 1.0 if water else 0.0
+			"rochers": out[k] = 1.0 if rocks else 0.0
+			"calme": out[k] = 0.0 if noisy else 1.0
+			"nourriture": out[k] = clampf(b.fed / 40.0, 0.0, 1.0)
+	return out
+
+
+## Distance (en cases, Tchebychev) entre deux rectangles d'emprise
+static func _rect_distance(o1: Vector2i, s1: Vector2i, o2: Vector2i, s2: Vector2i) -> int:
+	var dx := maxi(0, maxi(o2.x - (o1.x + s1.x - 1), o1.x - (o2.x + s2.x - 1)))
+	var dy := maxi(0, maxi(o2.y - (o1.y + s1.y - 1), o1.y - (o2.y + s2.y - 1)))
+	return maxi(dx, dy)
 
 
 # --- Déchets ----------------------------------------------------------------------

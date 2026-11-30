@@ -40,6 +40,8 @@ const COMPLAINT_LABELS := {
 	"file": "Les files sont trop longues",
 	"ennui": "Il n'y a rien à faire",
 	"panne": "Mon attraction est en panne",
+	"animaux": "Les animaux ont l'air malheureux",
+	"pluie": "Il pleut, rien n'est couvert",
 	"entree": "L'entrée est trop chère",
 	"rien_achete": "Rien d'intéressant à acheter",
 }
@@ -80,12 +82,34 @@ var review_sum: int = 0
 var review_recent: float = 0.0
 
 var _day_timer: float = 0.0
+## false dans le menu : le temps ne s'écoule pas
+var active := false
+
+## Bonus / malus de la mission en cours (voir Campaigns.modifier_lines)
+var mods: Dictionary = {}
+
+## Calendrier : jour de la semaine du jour 1 (0 = lundi)
+const WEEKDAYS := ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+## Affluence selon le jour de la semaine
+const WEEKDAY_TRAFFIC := [0.8, 0.85, 1.1, 0.9, 1.0, 1.45, 1.35]
+var start_weekday: int = 0
+
+## Météo du jour
+const WEATHER := {
+	"soleil": {"label": "Soleil", "icon": "\ue430", "color": Color("feca57"), "visitors": 1.15, "thirst": 1.1},
+	"nuages": {"label": "Nuageux", "icon": "\ue2bd", "color": Color("c8d6e5"), "visitors": 1.0, "thirst": 1.0},
+	"pluie": {"label": "Pluie", "icon": "\uf1ad", "color": Color("74b9ff"), "visitors": 0.6, "thirst": 0.7},
+	"canicule": {"label": "Canicule", "icon": "\ue80e", "color": Color("ff7f50"), "visitors": 0.85, "thirst": 1.8},
+	"neige": {"label": "Neige", "icon": "\ueb3b", "color": Color("dff9fb"), "visitors": 0.7, "thirst": 0.6},
+}
+var weather: String = "soleil"
 
 ## Champs persistés dans la sauvegarde.
 const SAVED_FIELDS := [
 	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
 	"income_today", "expense_today", "income_yesterday", "expense_yesterday",
 	"complaints", "_day_timer", "auto_hire", "auto_repair", "reviews", "review_count", "review_sum", "review_recent",
+	"weather", "start_weekday",
 ]
 
 
@@ -113,7 +137,66 @@ func reset() -> void:
 	review_sum = 0
 	review_recent = 0.0
 	_day_timer = 0.0
+	mods = {}
+	start_weekday = 0
+	weather = "soleil"
 	set_speed(1.0)
+
+
+## Prépare une nouvelle partie de mission (après reset)
+func apply_mission(m: Dictionary) -> void:
+	mods = m.get("mods", {})
+	money = int(m.get("money", START_MONEY))
+	popularity = float(mods.get("start_pop", 25.0))
+	start_weekday = int(mods.get("start_weekday", 0))
+	weather = "soleil"
+	money_changed.emit(money)
+
+
+func mod(key: String, default: Variant) -> Variant:
+	return mods.get(key, default)
+
+
+func weekday() -> int:
+	return (day - 1 + start_weekday) % 7
+
+
+func weekday_name(short := false) -> String:
+	var n: String = WEEKDAYS[weekday()]
+	return n.substr(0, 3) + "." if short else n
+
+
+func is_weekend() -> bool:
+	return weekday() >= 5
+
+
+func weather_info() -> Dictionary:
+	return WEATHER.get(weather, WEATHER.soleil)
+
+
+## Multiplicateur d'affluence : jour de la semaine, météo, bonus de mission.
+func traffic_factor() -> float:
+	var f: float = WEEKDAY_TRAFFIC[weekday()] * weather_info().visitors * float(mod("visitors", 1.0))
+	if is_weekend():
+		f *= float(mod("weekend", 1.0))
+	return f
+
+
+func thirst_factor() -> float:
+	return weather_info().thirst * float(mod("thirst", 1.0))
+
+
+func _roll_weather() -> void:
+	var table: Dictionary = Campaigns.CLIMATES.get(String(mod("climate", "tempere")), Campaigns.CLIMATES.tempere)
+	var total_w := 0
+	for k in table:
+		total_w += int(table[k])
+	var r := randi() % maxi(1, total_w)
+	for k in table:
+		r -= int(table[k])
+		if r < 0:
+			weather = k
+			return
 
 
 func to_dict() -> Dictionary:
@@ -142,6 +225,8 @@ func from_dict(d: Dictionary) -> void:
 					set(f, dict)
 			TYPE_BOOL:
 				set(f, bool(d[f]))
+			TYPE_STRING:
+				set(f, str(d[f]))
 			TYPE_ARRAY:
 				if typeof(d[f]) == TYPE_ARRAY:
 					set(f, d[f])
@@ -150,6 +235,8 @@ func from_dict(d: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	if not active:
+		return
 	_day_timer += delta
 	if _day_timer >= DAY_LENGTH:
 		_day_timer -= DAY_LENGTH
@@ -297,6 +384,8 @@ func _end_day() -> void:
 	for k in complaints.keys():
 		complaints[k] = int(complaints[k] / 2)
 	day += 1
+	_roll_weather()
 	day_passed.emit(day)
 	var net := net_yesterday()
-	notify.emit("Jour %d — bilan d'hier : %s%d $" % [day, "+" if net >= 0 else "", net])
+	var info := weather_info()
+	notify.emit("%s, jour %d (%s) — bilan d'hier : %s%d $" % [weekday_name(), day, info.label.to_lower(), "+" if net >= 0 else "", net])

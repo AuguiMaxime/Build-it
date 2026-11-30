@@ -11,6 +11,7 @@ const PATH_COST := 10
 const STAFF := {
 	"cleaner": {"name": "Agent d'entretien", "salary": 40, "icon": ""},
 	"mechanic": {"name": "Mécanicien", "salary": 70, "icon": ""},
+	"keeper": {"name": "Soigneur", "salary": 55, "icon": "\ue91d"},
 }
 
 static var _items: Array[BuildingData] = []
@@ -84,6 +85,17 @@ static func _decor(id: StringName, name: String, icon: String, art: StringName, 
 		"icon": icon, "art": art, "size": size, "color": color, "accent": accent, "cost": cost,
 		"upkeep": int(cost * 0.01), "appeal": appeal, "unlock_popularity": pop,
 		"description": desc, "capacity": 0, "height": 20.0})
+
+
+## Enclos du zoo : les visiteurs regardent les animaux (gratuit). L'attrait dépend
+## du bien-être des animaux, donc des besoins remplis.
+static func _zoo(id: StringName, name: String, species: StringName, size: Vector2i, habitat: Color,
+		color: Color, accent: Color, cost: int, appeal: float, capacity: int, needs: Dictionary, desc: String) -> BuildingData:
+	return _make({"id": id, "display_name": name, "category": BuildingData.Category.ZOO, "icon": "\ue91d",
+		"art": &"enclosure", "species": species, "size": size, "habitat": habitat, "color": color,
+		"accent": accent, "cost": cost, "upkeep": int(cost * 0.04), "appeal": appeal, "capacity": capacity,
+		"duration": 8.0, "max_queue": capacity, "wear": 0.0, "needs": needs, "description": desc,
+		"fatigue_relief": 5.0, "height": 30.0})
 
 
 static func _build() -> void:
@@ -253,6 +265,39 @@ static func _build() -> void:
 		_decor(&"pond", "Bassin", "", &"pond", Vector2i(3, 3), Color("0abde3"), Color("95a5a6"), 900, 45, 28),
 		_decor(&"statue", "Statue géante", "", &"statue", Vector2i(2, 2), Color("b2bec3"), Color("d4a017"), 2500, 60, 45),
 		_decor(&"zen_garden", "Jardin japonais", "", &"garden", Vector2i(3, 3), Color("2ecc71"), Color("e84118"), 3000, 90, 52),
+		_decor(&"rocks", "Rochers", "\ue564", &"rocks", Vector2i.ONE, Color("95a5a6"), Color("7f8c8d"), 150, 4, 0,
+			"Des rochers naturels : les chèvres, lions et ours en raffolent."),
 		_decor(&"grand_fountain", "Fontaine monumentale", "", &"fountain", Vector2i(3, 3), Color("dfe6e9"), Color("0abde3"), 8000, 160, 70,
 			"Le joyau du parc : beauté énorme."),
+		# ============ Zoo : enclos, chaque espèce a ses besoins ==============================
+		_zoo(&"zoo_rabbits", "Enclos à lapins", &"rabbit", Vector2i(2, 2), Color("8bc34a"),
+			Color("f5f0e6"), Color("a1887f"), 900, 14, 8, {"plantes": 2, "nourriture": 1},
+			"Les enfants adorent. Il leur faut de la verdure."),
+		_zoo(&"zoo_goats", "Chèvres naines", &"goat", Vector2i(2, 2), Color("c5b358"),
+			Color("ecf0f1"), Color("6d4c41"), 1300, 16, 8, {"rochers": 1, "nourriture": 1},
+			"Grimpeuses : posez des rochers à côté."),
+		_zoo(&"zoo_flamingos", "Flamants roses", &"flamingo", Vector2i(3, 2), Color("9ccc65"),
+			Color("ff8fab"), Color("2d3436"), 2600, 24, 10, {"eau": 1, "plantes": 2, "calme": 1},
+			"Élégants, mais craintifs : loin des sensations fortes."),
+		_zoo(&"zoo_penguins", "Manchots", &"penguin", Vector2i(3, 3), Color("e3f2fd"),
+			Color("2d3436"), Color("ffffff"), 4600, 32, 12, {"eau": 1, "calme": 1, "nourriture": 1},
+			"Banquise et bassin glacé. Un succès garanti."),
+		_zoo(&"zoo_zebras", "Zèbres", &"zebra", Vector2i(3, 3), Color("d4c07a"),
+			Color("ffffff"), Color("2d3436"), 5200, 34, 12, {"plantes": 3, "nourriture": 1},
+			"Une savane : il leur faut des arbres."),
+		_zoo(&"zoo_giraffes", "Girafes", &"giraffe", Vector2i(3, 4), Color("b8c46a"),
+			Color("f4b942"), Color("8d5524"), 8500, 46, 14, {"plantes": 4, "calme": 1, "nourriture": 1},
+			"Visibles de loin. Beaucoup d'arbres et du calme."),
+		_zoo(&"zoo_lions", "Lions", &"lion", Vector2i(4, 3), Color("d9b46c"),
+			Color("e1a95f"), Color("8d5524"), 12000, 56, 14, {"rochers": 1, "calme": 1, "nourriture": 1},
+			"Les rois du zoo : rochers pour se prélasser, et du calme."),
+		_zoo(&"zoo_polar", "Ours polaires", &"polar", Vector2i(3, 3), Color("eef5fb"),
+			Color("f8f9fa"), Color("2d3436"), 14000, 60, 14, {"eau": 1, "rochers": 1, "calme": 1, "nourriture": 1},
+			"Exigeants : eau, rochers et tranquillité."),
+		_zoo(&"zoo_elephants", "Éléphants", &"elephant", Vector2i(4, 4), Color("c9b27c"),
+			Color("95a5a6"), Color("ecf0f1"), 17000, 68, 18, {"eau": 1, "plantes": 3, "nourriture": 1},
+			"Le clou du zoo. Beaucoup d'eau et de végétation."),
+		_zoo(&"zoo_hippos", "Hippopotames", &"hippo", Vector2i(4, 3), Color("8d9e5a"),
+			Color("9b8aa6"), Color("f8a5c2"), 19000, 70, 16, {"eau": 1, "plantes": 2, "calme": 1},
+			"Ils passent leur vie dans l'eau."),
 	]

@@ -15,7 +15,7 @@ const RX := 45.25 ## demi-axe x écran d'un cercle de rayon 1 case
 const RY := 22.63 ## demi-axe y écran
 
 ## Styles qui s'animent même à l'arrêt (eau, lumières...)
-const ALWAYS_ANIMATED := [&"fountain", &"flume", &"pond", &"lamp", &"boats", &"slides", &"cinema"]
+const ALWAYS_ANIMATED := [&"fountain", &"flume", &"pond", &"lamp", &"boats", &"slides", &"cinema", &"enclosure"]
 
 static var _ci: CanvasItem
 static var _o: Vector2
@@ -73,6 +73,8 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 		&"pond": top = _pond()
 		&"statue": top = _statue()
 		&"garden": top = _garden()
+		&"enclosure": top = _enclosure()
+		&"rocks": top = _rocks()
 		_: top = _block()
 	# Fanions dorés selon le niveau d'amélioration (sur la façade)
 	for i in level - 1:
@@ -2528,3 +2530,216 @@ static func _block() -> float:
 	box(0.1, 0.1, _w - 0.1, _dp - 0.1, 0, _d.height, _d.color)
 	sign_board(lp(_w * 0.5, _dp * 0.5, _d.height + 12), 16)
 	return _d.height + 20.0
+
+
+
+# =====================================================================================
+# Zoo
+# =====================================================================================
+
+## Ellipse à l'écran (pas en perspective iso) : corps des animaux
+static func sell(at: Vector2, rx: float, ry: float, col: Color, rot_a := 0.0) -> void:
+	var pts := PackedVector2Array()
+	for i in 14:
+		var a := i * TAU / 14.0
+		var q := Vector2(cos(a) * rx, sin(a) * ry).rotated(rot_a)
+		pts.append(at + q)
+	_ci.draw_colored_polygon(pts, c(col))
+
+
+static func _rocks() -> float:
+	disc(0.5, 0.5, 0.42, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	var g := _d.color
+	var lumps := [[-9.0, -1.0, 9.0, 11.0], [6.0, 2.0, 8.0, 8.0], [-1.0, 5.0, 6.0, 6.0]]
+	for l in lumps:
+		var at: Vector2 = base + Vector2(l[0], l[1])
+		var w: float = l[2]
+		var h: float = l[3]
+		poly([at + Vector2(-w, 0), at + Vector2(-w * 0.6, -h * 0.8), at + Vector2(0, -h), at + Vector2(w * 0.3, -h * 0.5), at + Vector2(0, 2)], g)
+		poly([at + Vector2(0, -h), at + Vector2(w * 0.7, -h * 0.6), at + Vector2(w, 0), at + Vector2(0, 2), at + Vector2(w * 0.3, -h * 0.5)], g.darkened(0.3))
+		line(at + Vector2(-w * 0.6, -h * 0.8), at + Vector2(0, -h), g.lightened(0.25), 1.5)
+	return 16.0
+
+
+static func _enclosure() -> float:
+	var W := _d.footprint(_rot)
+	var hab := _d.habitat
+	# Sol de l'habitat avec quelques touffes
+	poly([p(0, 0), p(W.x, 0), p(W.x, W.y), p(0, W.y)], hab)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _seed()
+	for i in int(_w * _dp * 3):
+		var q := lp(rng.randf_range(0.2, _w - 0.2), rng.randf_range(0.2, _dp - 0.2), 0)
+		line(q, q + Vector2(rng.randf_range(-1.5, 1.5), -3), hab.darkened(0.2), 1.0)
+	_zoo_fence(false)
+	var sp := _d.species
+	var has_pool := sp in [&"penguin", &"polar", &"hippo", &"flamingo", &"elephant"]
+	var pool := Vector2(_w * 0.32, _dp * 0.35)
+	var pr := minf(_w, _dp) * (0.3 if sp != &"hippo" else 0.36)
+	if has_pool:
+		var water_col := Color("74b9ff") if sp in [&"penguin", &"polar"] else Color("4b9fd5")
+		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr, 0), c(Color("dfe6e9") if sp in [&"penguin", &"polar"] else Color("b8a37a")))
+		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr * 0.85, 0.5), c(water_col))
+		var sh := sin(_t * 1.5) * 0.08
+		line(lp(pool.x - pr * 0.4 + sh, pool.y, 0.6), lp(pool.x + pr * 0.1 + sh, pool.y, 0.6), Color(1, 1, 1, 0.5), 1.2)
+	if sp in [&"goat", &"lion", &"polar"]:
+		# Rochers d'escalade
+		var ra := _w * 0.72
+		var rb := _dp * 0.3
+		var rcol := Color("dfe6e9") if sp == &"polar" else Color("a39e93")
+		pyramid(ra - 0.35, rb - 0.3, ra + 0.35, rb + 0.3, 0, 14, rcol)
+		pyramid(ra - 0.7, rb + 0.1, ra - 0.15, rb + 0.5, 0, 8, rcol.darkened(0.1))
+	if sp in [&"giraffe", &"zebra", &"elephant"]:
+		# Un arbre dans l'enclos
+		var tq := lp(_w * 0.8, _dp * 0.25, 0)
+		line(tq, tq + Vector2(0, -22), Color("6d4c41"), 3.0)
+		sell(tq + Vector2(0, -26), 14, 6, Color("6ab04c"))
+		sell(tq + Vector2(-3, -29), 9, 4, Color("7bc75a"))
+	# Abri au fond
+	var sa := 0.2
+	var sb := 0.15
+	box(sa, sb, sa + 0.7, sb + 0.55, 0, 10, Color("a1784c"))
+	gable(sa - 0.05, sb - 0.05, sa + 0.75, sb + 0.6, 10, 16, Color("6d4c41"))
+	# Animaux, triés de l'arrière vers l'avant
+	var n := clampi(int(_w * _dp / 3.0) + 1, 2, 5)
+	var animals := []
+	for i in n:
+		var seed_a := float(i) * 2.17 + float(_seed() % 7)
+		var speed := 0.15 + 0.05 * (i % 3)
+		var phase := _t * speed + seed_a
+		var ca := _w * (0.35 + 0.4 * fposmod(seed_a * 0.37, 1.0))
+		var cb := _dp * (0.45 + 0.35 * fposmod(seed_a * 0.61, 1.0))
+		var a := clampf(ca + cos(phase) * _w * 0.18, 0.35, _w - 0.35)
+		var b := clampf(cb + sin(phase * 0.8) * _dp * 0.15, 0.4, _dp - 0.3)
+		var in_water := has_pool and Vector2(a, b).distance_to(pool) < pr * 0.8
+		var pos := lp(a, b, 0)
+		var facing := -1.0 if (lp(a + cos(phase + 0.1) * 0.1, b, 0) - pos).x < 0 else 1.0
+		animals.append([pos, facing, in_water, i])
+	animals.sort_custom(func(x, y): return x[0].y < y[0].y)
+	for an in animals:
+		_animal(an[0], sp, an[1], an[2], an[3])
+	_zoo_fence(true)
+	sign_board(lp(_w * 0.5, _dp + 0.05, 12), 14)
+	return 34.0 if sp != &"giraffe" else 46.0
+
+
+## Clôture en bois : bords arrière (front = false) ou avant (front = true)
+static func _zoo_fence(front: bool) -> void:
+	var edges := [[Vector2(0, _dp), Vector2(_w, _dp), Vector2i(0, 1)], [Vector2(_w, 0), Vector2(_w, _dp), Vector2i(1, 0)],
+		[Vector2(0, 0), Vector2(0, _dp), Vector2i(-1, 0)], [Vector2(0, 0), Vector2(_w, 0), Vector2i(0, -1)]]
+	var wood := Color("8d6e4a")
+	for e in edges:
+		if face_visible(e[2]) != front:
+			continue
+		var a: Vector2 = e[0]
+		var b: Vector2 = e[1]
+		var n := int(a.distance_to(b) * 3)
+		for i in n + 1:
+			var q := a.lerp(b, float(i) / n)
+			line(lp(q.x, q.y, 0), lp(q.x, q.y, 9), wood.darkened(0.2), 1.5)
+		line(lp(a.x, a.y, 8), lp(b.x, b.y, 8), wood, 1.8)
+		line(lp(a.x, a.y, 4), lp(b.x, b.y, 4), wood.darkened(0.1), 1.4)
+
+
+static func _animal(at: Vector2, sp: StringName, f: float, in_water: bool, i: int) -> void:
+	var col := _d.color
+	var acc := _d.accent
+	var bob := sin(_t * 3.0 + i) * 0.6
+	_ci.draw_set_transform(at, 0.0, Vector2(f, 1.0))
+	var o := Vector2.ZERO
+	if not in_water:
+		sell(o + Vector2(0, 1), 7, 2.5, Color(0, 0, 0, 0.18))
+	match sp:
+		&"rabbit":
+			var hop := absf(sin(_t * 5.0 + i * 1.3)) * 3.0
+			o.y -= hop
+			sell(o + Vector2(0, -4), 4.5, 3.2, col)
+			_ci.draw_circle(o + Vector2(4, -6), 2.4, c(col))
+			line(o + Vector2(4, -8), o + Vector2(3, -12), col.darkened(0.1), 1.5)
+			line(o + Vector2(5, -8), o + Vector2(6, -12), col.darkened(0.1), 1.5)
+			_ci.draw_circle(o + Vector2(-4.5, -5), 1.4, c(Color.WHITE))
+		&"goat":
+			for lx in [-3.0, -1.0, 2.0, 4.0]:
+				line(o + Vector2(lx, -4), o + Vector2(lx, 0), acc, 1.2)
+			sell(o + Vector2(0, -6), 6, 3.2, col)
+			_ci.draw_circle(o + Vector2(6, -9 + bob), 2.6, c(col))
+			line(o + Vector2(6, -11 + bob), o + Vector2(4, -14 + bob), acc, 1.2)
+			line(o + Vector2(7, -11 + bob), o + Vector2(8, -14 + bob), acc, 1.2)
+		&"flamingo":
+			line(o, o + Vector2(0, -11), Color("e17055"), 1.2)
+			line(o + Vector2(0, -8), o + Vector2(2, -9), Color("e17055"), 1.0)
+			sell(o + Vector2(0, -13), 5, 3, col, -0.2)
+			var neck := PackedVector2Array([o + Vector2(3, -14), o + Vector2(6, -18), o + Vector2(4, -22), o + Vector2(6, -25 + bob)])
+			_ci.draw_polyline(neck, c(col), 1.6)
+			_ci.draw_circle(o + Vector2(6.5, -25.5 + bob), 1.6, c(col))
+			line(o + Vector2(7.5, -25 + bob), o + Vector2(9, -23.5 + bob), acc, 1.2)
+		&"penguin":
+			if in_water:
+				sell(o + Vector2(0, -1), 4, 1.6, acc)
+				_ci.draw_circle(o + Vector2(3, -2), 1.6, c(acc))
+			else:
+				var w := sin(_t * 6.0 + i) * 0.15
+				sell(o + Vector2(0, -6), 3.6, 6, acc, w)
+				sell(o + Vector2(0.8, -5.5), 2.4, 4.6, col, w)
+				_ci.draw_circle(o + Vector2(0.5, -12), 2.6, c(acc))
+				line(o + Vector2(2.5, -12), o + Vector2(4.5, -11.5), Color("f39c12"), 1.5)
+		&"zebra":
+			for lx in [-5.0, -3.0, 3.0, 5.0]:
+				line(o + Vector2(lx, -5), o + Vector2(lx, 0), col, 1.4)
+			sell(o + Vector2(0, -8), 8, 4, col)
+			for k in 4:
+				line(o + Vector2(-5 + k * 3, -11), o + Vector2(-4 + k * 3, -5), acc, 1.3)
+			line(o + Vector2(6, -9), o + Vector2(9, -15 + bob), col, 3.0)
+			sell(o + Vector2(10, -15 + bob), 3, 2, col, 0.4)
+			line(o + Vector2(7, -11), o + Vector2(9, -16 + bob), acc, 1.0)
+		&"giraffe":
+			for lx in [-4.0, -2.0, 3.0, 5.0]:
+				line(o + Vector2(lx, -9), o + Vector2(lx, 0), col.darkened(0.1), 1.6)
+			sell(o + Vector2(0, -12), 7, 4, col, -0.15)
+			line(o + Vector2(5, -14), o + Vector2(9, -32 + bob), col, 3.0)
+			sell(o + Vector2(10, -33 + bob), 3.2, 1.8, col, 0.3)
+			for sp_i in 5:
+				_ci.draw_circle(o + Vector2(-4 + sp_i * 2.2, -12 + (sp_i % 2) * 1.5), 1.1, c(acc))
+			for k in 3:
+				_ci.draw_circle(o + Vector2(6 + k * 1.2, -18 - k * 4 + bob * k * 0.3), 0.9, c(acc))
+		&"lion":
+			for lx in [-5.0, -3.0, 3.0, 5.0]:
+				line(o + Vector2(lx, -5), o + Vector2(lx, 0), col.darkened(0.15), 1.8)
+			sell(o + Vector2(0, -7), 8, 4, col)
+			line(o + Vector2(-8, -7), o + Vector2(-11, -4 + bob), col.darkened(0.1), 1.2)
+			_ci.draw_circle(o + Vector2(8, -10), 5.0, c(acc))
+			_ci.draw_circle(o + Vector2(9, -10), 3.2, c(col))
+			_ci.draw_circle(o + Vector2(11, -10.5), 0.8, c(Color("2d3436")))
+		&"polar":
+			if in_water:
+				sell(o + Vector2(0, -1.5), 7, 2.4, col)
+				_ci.draw_circle(o + Vector2(7, -3), 3.0, c(col))
+			else:
+				for lx in [-6.0, -3.5, 3.5, 6.0]:
+					line(o + Vector2(lx, -5), o + Vector2(lx, 0), col.darkened(0.08), 2.6)
+				sell(o + Vector2(0, -8), 10, 5, col)
+				_ci.draw_circle(o + Vector2(10, -9 + bob), 3.6, c(col))
+				_ci.draw_circle(o + Vector2(8.5, -12 + bob), 1.2, c(col.darkened(0.1)))
+				_ci.draw_circle(o + Vector2(13, -9 + bob), 0.9, c(acc))
+		&"elephant":
+			for lx in [-7.0, -4.0, 4.0, 7.0]:
+				line(o + Vector2(lx, -6), o + Vector2(lx, 0), col.darkened(0.12), 3.4)
+			sell(o + Vector2(0, -11), 11, 7, col)
+			_ci.draw_circle(o + Vector2(10, -13), 5.0, c(col))
+			sell(o + Vector2(8, -13), 3.4, 5, col.darkened(0.12))
+			var trunk := PackedVector2Array([o + Vector2(14, -12), o + Vector2(16, -7), o + Vector2(15 + bob, -3)])
+			_ci.draw_polyline(trunk, c(col), 2.4)
+			line(o + Vector2(13, -10), o + Vector2(16, -9), acc, 1.2)
+		&"hippo":
+			if in_water:
+				sell(o + Vector2(0, -2), 9, 3, col)
+				sell(o + Vector2(9, -3), 4, 2.5, col)
+				_ci.draw_circle(o + Vector2(8, -5), 1.0, c(col.darkened(0.2)))
+			else:
+				for lx in [-6.0, -3.0, 3.0, 6.0]:
+					line(o + Vector2(lx, -4), o + Vector2(lx, 0), col.darkened(0.12), 3.0)
+				sell(o + Vector2(0, -8), 10, 5.5, col)
+				sell(o + Vector2(10, -8 + bob * 0.5), 4.5, 3.5, col)
+				sell(o + Vector2(12, -7), 2.5, 1.6, acc)
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

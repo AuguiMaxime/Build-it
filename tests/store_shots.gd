@@ -13,9 +13,14 @@ var ctrl: BuildController
 
 func _ready() -> void:
 	SaveGame.PATH = "user://store_shots_save.json" # ne touche pas à la vraie partie
+	SaveGame.MISSION_PATH = "user://store_shots_save_mission.json"
+	Progress.PATH = "user://store_shots_save_profile.json"
+	Progress.load_profile()
+	Progress.start_sandbox(false)
+	for d in Catalog.all():
+		Progress.unlocked[d.id] = true
 	SaveGame.delete()
 	GameState.reset()
-	GameState.money = 2_000_000
 	seed(42)
 	_out = ProjectSettings.globalize_path("res://store/raw")
 	for a in OS.get_cmdline_user_args():
@@ -26,6 +31,7 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await get_tree().process_frame
+	GameState.money = 2_000_000
 	world = main.get_node("World")
 	hud = main.get_node("HUD")
 	cam = main.get_node("Camera")
@@ -49,6 +55,22 @@ func _ready() -> void:
 	print("Visiteurs : %d, popularité %d, avis %d" % [GameState.visitors_in_park, GameState.popularity, GameState.review_count])
 
 	var e := world.entrance_cell
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--bg="):
+			# Fond du menu principal : le parc sans interface
+			hud.close_panels()
+			hud.visible = false
+			cam.position = world.cell_center(e + Vector2i(-2, -15))
+			cam.zoom = Vector2(1.15, 1.15)
+			for i in 20:
+				await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.resize(1600, 900, Image.INTERPOLATE_LANCZOS)
+			img.save_jpg(a.trim_prefix("--bg="), 0.86)
+			print("Fond du menu : ", a.trim_prefix("--bg="))
+			get_tree().quit()
+			return
 	# 1. Vue d'ensemble
 	await _shot("1_parc", e + Vector2i(0, -13), 0.85, func() -> void: pass)
 	# 2. Gros plan sur les attractions et la foule

@@ -1,0 +1,109 @@
+extends Node
+## Captures de l'interface : menu, campagne, boutique, zoo, fiche et fin de mission.
+##   godot --path . --resolution 1280x720 res://tests/ui_shots.tscn -- --out=DOSSIER
+
+var _out := "/tmp/ui"
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			_out = a.trim_prefix("--out=")
+	DirAccess.make_dir_recursive_absolute(_out)
+	SaveGame.PATH = "user://ui_save.json"
+	SaveGame.MISSION_PATH = "user://ui_mission.json"
+	Progress.PATH = "user://ui_profile.json"
+	Progress.reset_profile()
+	SaveGame.delete(SaveGame.PATH)
+	SaveGame.delete(SaveGame.MISSION_PATH)
+	Progress.tokens = 46
+	Progress.mission_stars = {"c1_pre": 3, "c1_fete": 2, "c1_lac": 3, "c1_foret": 1}
+	for id in ["pizza", "souvenirs", "bumper_cars", "coffee", "zoo_goats", "zoo_flamingos", "fountain", "haunted_house"]:
+		Progress.unlocked[StringName(id)] = true
+
+	var menu: Control = load("res://scenes/menu.tscn").instantiate()
+	add_child(menu)
+	await _snap("menu_1_accueil")
+	menu._show(menu._campaign_screen)
+	await _snap("menu_2_campagne")
+	menu._selected_campaign = Campaigns.all()[1]
+	menu._selected_mission = {}
+	menu._refresh_campaigns()
+	await _snap("menu_3_campagne_zoo")
+	menu._show(menu._shop_screen)
+	await _snap("menu_4_boutique")
+	menu.queue_free()
+	await get_tree().process_frame
+
+	# Mission zoo : on construit quelques enclos
+	for d in Catalog.all():
+		Progress.unlocked[d.id] = true
+	Progress.start_mission("c2_zoo", true)
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	var hud: Hud = main.get_node("HUD")
+	var world: IsoWorld = main.get_node("World")
+	var cam: Camera2D = main.get_node("Camera")
+	await _snap("jeu_1_briefing")
+	hud.close_panels()
+	GameState.money = 200000
+	var e := world.entrance_cell
+	for b in world.buildings.duplicate():
+		if b.natural and Vector2(b.origin - e).length() < 16.0:
+			world.demolish(b)
+	for i in range(7, 18):
+		world.place_path(e + Vector2i(0, -i))
+	for x in range(-9, 10):
+		world.place_path(e + Vector2i(x, -12))
+	var pens := [[&"zoo_elephants", Vector2i(1, -11), 0], [&"zoo_giraffes", Vector2i(-4, -11), 0],
+		[&"zoo_penguins", Vector2i(-7, -16), 1], [&"zoo_lions", Vector2i(1, -16), 0], [&"zoo_flamingos", Vector2i(5, -15), 0],
+		[&"zoo_zebras", Vector2i(-4, -16), 0], [&"zoo_rabbits", Vector2i(2, -6), 1]]
+	for p in pens:
+		var d := Catalog.get_by_id(p[0])
+		var o: Vector2i = e + p[1]
+		var r := world.best_rotation(o + (d.footprint(0) - Vector2i.ONE) / 2, d)
+		var b := world.place_building(d, o, false, maxi(0, r))
+		if b == null:
+			print("  impossible : ", p[0])
+	for c in [Vector2i(6, -9), Vector2i(-8, -9), Vector2i(-5, -7), Vector2i(4, -8), Vector2i(-2, -4), Vector2i(3, -4), Vector2i(-9, -13), Vector2i(9, -13)]:
+		world.place_building(Catalog.get_by_id(&"tree"), e + c)
+	world.place_building(Catalog.get_by_id(&"rocks"), e + Vector2i(5, -17))
+	world.place_building(Catalog.get_by_id(&"pond"), e + Vector2i(-9, -11))
+	world.hire(Staff.Role.KEEPER)
+	world.hire(Staff.Role.KEEPER)
+	GameState.visitors_in_park = 0
+	GameState.set_speed(4.0)
+	await get_tree().create_timer(12.0).timeout
+	GameState.set_speed(1.0)
+	cam.position = world.cell_center(e + Vector2i(-1, -12))
+	cam.zoom = Vector2(1.45, 1.45)
+	hud._select_category(BuildingData.Category.ZOO)
+	await _snap("jeu_2_zoo")
+	var pen := world.building_at(e + Vector2i(1, -11))
+	if pen:
+		controller_select(main, pen)
+		await _snap("jeu_3_enclos")
+	hud.close_panels()
+	hud.show_mission_end(Objectives.mission, 3, 15)
+	await _snap("jeu_4_victoire")
+	hud._mission_overlay.visible = false
+	hud.show_mission_end(Objectives.mission, 0, 0)
+	await _snap("jeu_5_defaite")
+	hud._mission_overlay.visible = false
+	hud.open_shop(BuildingData.Category.ZOO)
+	await _snap("jeu_6_boutique")
+	get_tree().quit()
+
+
+func controller_select(main: Node, b: Building) -> void:
+	var hud: Hud = main.get_node("HUD")
+	hud.show_building(b)
+
+
+func _snap(name: String) -> void:
+	for i in 12:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(_out.path_join(name + ".png"))
+	print("  ", name)

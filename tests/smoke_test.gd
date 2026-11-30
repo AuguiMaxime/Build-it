@@ -6,6 +6,10 @@ extends Node
 
 func _ready() -> void:
 	SaveGame.PATH = "user://test_save.json" # ne touche pas à la vraie partie
+	SaveGame.MISSION_PATH = "user://test_save_mission.json"
+	Progress.PATH = "user://test_save_profile.json"
+	Progress.load_profile()
+	Progress.start_sandbox(false)
 	SaveGame.delete()
 	GameState.reset()
 	Objectives.reset()

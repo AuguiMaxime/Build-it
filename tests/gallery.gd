@@ -19,6 +19,10 @@ var _running := true
 
 func _ready() -> void:
 	SaveGame.PATH = "user://gallery_save.json" # ne touche pas à la vraie partie
+	SaveGame.MISSION_PATH = "user://gallery_save_mission.json"
+	Progress.PATH = "user://gallery_save_profile.json"
+	Progress.load_profile()
+	Progress.start_sandbox(false)
 	SaveGame.delete()
 	GameState.reset()
 	GameState.money = 10000000

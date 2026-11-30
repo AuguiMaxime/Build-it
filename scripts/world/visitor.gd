@@ -70,6 +70,7 @@ func setup(w: IsoWorld, start: Vector2i) -> void:
 		needs[k] = randf_range(0.0, 30.0)
 		# Chacun est différent : ±35 % autour de son profil
 		_rates[k] = BASE_RATES[k] * p.rates[k] * randf_range(0.65, 1.35)
+	_rates.thirst *= GameState.thirst_factor()
 	_max_stay = randf_range(0.45, 1.0) * MAX_STAY
 	_offset = Vector2(randf_range(-8, 8), randf_range(-3, 3))
 	_shirt = Color(p.color).lerp(Color.from_hsv(randf(), 0.6, 0.9), 0.4)
@@ -317,6 +318,9 @@ func on_ride_finished(b: Building) -> void:
 	visible = true
 	var d := b.data
 	happiness += b.appeal()
+	if d.is_enclosure() and b.welfare < 45.0:
+		happiness -= 6.0
+		complain_once("animaux")
 	needs.hunger = clampf(needs.hunger - d.hunger_relief, 0.0, 100.0)
 	needs.thirst = clampf(needs.thirst - d.thirst_relief, 0.0, 100.0)
 	needs.bladder = clampf(needs.bladder - d.bladder_relief, 0.0, 100.0)

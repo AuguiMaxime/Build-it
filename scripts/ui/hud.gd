@@ -8,9 +8,11 @@ extends CanvasLayer
 
 signal save_requested
 signal new_game_requested
+signal menu_requested
+signal next_mission_requested
 
 const CATEGORY_ORDER := [
-	BuildingData.Category.FAMILY, BuildingData.Category.THRILL, BuildingData.Category.FOOD,
+	BuildingData.Category.FAMILY, BuildingData.Category.THRILL, BuildingData.Category.ZOO, BuildingData.Category.FOOD,
 	BuildingData.Category.DRINK, BuildingData.Category.SHOP, BuildingData.Category.SERVICE,
 	BuildingData.Category.DECOR,
 ]
@@ -33,6 +35,13 @@ var _day_bar: ProgressBar
 var _speed_buttons: Dictionary = {} ## float -> Button
 var _objective_panel: PanelContainer
 var _objective: Label
+var _mission_goals: VBoxContainer
+var _weather_icon: Label
+var _tokens_label: Label
+var _shop: Control
+var _shop_view: ShopView
+var _mission_overlay: Control
+var _mission_box: VBoxContainer
 
 # Bas
 var _bottom: PanelContainer
@@ -137,7 +146,7 @@ func setup(w: IsoWorld, c: BuildController) -> void:
 
 ## Utilisé par la caméra pour ignorer les touchers sur l'interface.
 func is_over_ui(screen_pos: Vector2) -> bool:
-	var blocking: Array[Control] = [_top_left, _top_right, _bottom, _dialog, _confirm_row, _popup]
+	var blocking: Array[Control] = [_top_left, _top_right, _bottom, _dialog, _confirm_row, _popup, _shop, _mission_overlay, _objective_panel]
 	blocking.append_array(_panels)
 	for p in blocking:
 		if p and p.is_visible_in_tree() and p.get_global_rect().has_point(screen_pos):
@@ -147,7 +156,11 @@ func is_over_ui(screen_pos: Vector2) -> bool:
 
 ## Ferme panneaux et dialogue. Renvoie true si quelque chose était ouvert.
 func close_panels() -> bool:
-	var was_open := _dialog.visible
+	if _mission_overlay.visible and Objectives.mission_over:
+		return false # écran de fin : on choisit avec les boutons
+	var was_open := _dialog.visible or _shop.visible or _mission_overlay.visible
+	_shop.visible = false
+	_mission_overlay.visible = false
 	for p in _panels:
 		was_open = was_open or p.visible
 	_dialog.visible = false
@@ -199,6 +212,8 @@ func _build_ui() -> void:
 	_build_menu()
 	_build_dashboard()
 	_build_dialog()
+	_build_shop()
+	_build_mission_overlay()
 	_build_toast()
 	_build_review_popup()
 
@@ -226,7 +241,9 @@ func _build_top() -> void:
 	_pop = UiTheme.label("", 14, UiTheme.MUTED)
 	star_pill.add_child(_pop)
 
-	var day_pill := _pill_with_icon(_top_left, UiTheme.I_SUN, Color("feca57"))
+	var day_pill := _pill_with_icon(_top_left, "", Color("feca57"))
+	_weather_icon = UiTheme.icon(UiTheme.I_SUN, 24, Color("feca57"))
+	day_pill.add_child(_weather_icon)
 	var day_col := VBoxContainer.new()
 	day_col.add_theme_constant_override("separation", 0)
 	day_pill.add_child(day_col)
@@ -234,7 +251,7 @@ func _build_top() -> void:
 	day_col.add_child(_day)
 	_day_bar = ProgressBar.new()
 	_day_bar.show_percentage = false
-	_day_bar.custom_minimum_size = Vector2(64, 5)
+	_day_bar.custom_minimum_size = Vector2(90, 5)
 	_day_bar.max_value = 1.0
 	_day_bar.add_theme_stylebox_override("background", UiTheme.box(Color(0, 0, 0, 0.4), 3))
 	_day_bar.add_theme_stylebox_override("fill", UiTheme.box(Color("feca57"), 3))
@@ -263,6 +280,12 @@ func _build_top() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 6
 	_top_right.add_child(gap)
+	var shop_btn := UiTheme.icon_button(UiTheme.I_TOKEN, "0", 24)
+	shop_btn.tooltip_text = "Boutique des plans"
+	_tokens_label = (shop_btn.get_child(0) as HBoxContainer).get_child(1)
+	((shop_btn.get_child(0) as HBoxContainer).get_child(0) as Label).add_theme_color_override("font_color", UiTheme.ACCENT)
+	shop_btn.pressed.connect(func() -> void: open_shop())
+	_top_right.add_child(shop_btn)
 	var stats_btn := UiTheme.icon_button(UiTheme.I_STATS, "Stats", 24)
 	stats_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.ACCENT, 12, UiTheme.ACCENT_DARK, 2))
 	stats_btn.pressed.connect(func() -> void: _toggle_panel(_dash))
@@ -285,9 +308,16 @@ func _build_top() -> void:
 	var obj_row := HBoxContainer.new()
 	obj_row.add_theme_constant_override("separation", 8)
 	_objective_panel.add_child(obj_row)
+	var obj_col := VBoxContainer.new()
+	obj_col.add_theme_constant_override("separation", 2)
+	_objective_panel.add_child(obj_col)
+	obj_row.reparent(obj_col)
 	obj_row.add_child(UiTheme.icon(UiTheme.I_TROPHY, 20, UiTheme.ACCENT))
 	_objective = UiTheme.label("", 15, Color("ffeaa7"))
 	obj_row.add_child(_objective)
+	_mission_goals = VBoxContainer.new()
+	_mission_goals.add_theme_constant_override("separation", 0)
+	obj_col.add_child(_mission_goals)
 
 
 func _pill_with_icon(parent: Node, code: String, color: Color) -> HBoxContainer:
@@ -323,7 +353,7 @@ func _build_bottom() -> void:
 	var tabs_scroll := ScrollContainer.new()
 	tabs_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	tabs_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	tabs_scroll.custom_minimum_size.y = 42
+	tabs_scroll.custom_minimum_size.y = 58
 	col.add_child(tabs_scroll)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
@@ -350,10 +380,10 @@ func _build_bottom() -> void:
 	# Ligne 2 : cartes des bâtiments
 	_cards_scroll = ScrollContainer.new()
 	_cards_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_cards_scroll.custom_minimum_size.y = 96
+	_cards_scroll.custom_minimum_size.y = 128
 	col.add_child(_cards_scroll)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 10)
 	_cards_scroll.add_child(row)
 	for d in Catalog.all():
 		_cards[d] = _make_card(row, d)
@@ -379,24 +409,24 @@ func _build_bottom() -> void:
 	_confirm_row.add_theme_constant_override("separation", 10)
 	_confirm_row.visible = false
 	_root.add_child(_confirm_row)
-	_confirm_btn = UiTheme.icon_button(UiTheme.I_CHECK, "Construire", 26)
-	_confirm_btn.custom_minimum_size.y = 52
+	_confirm_btn = UiTheme.icon_button(UiTheme.I_CHECK, "Construire", 30)
+	_confirm_btn.custom_minimum_size.y = 62
 	_confirm_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.GOOD, 14, UiTheme.GOOD.darkened(0.3), 2, 6))
 	_confirm_btn.add_theme_stylebox_override("hover", UiTheme.box(UiTheme.GOOD.lightened(0.1), 14, UiTheme.TEXT, 2, 6))
 	_confirm_btn.pressed.connect(controller.confirm)
 	_confirm_row.add_child(_confirm_btn)
-	_rotate_btn = UiTheme.icon_button("\ue41a", "Pivoter", 24)
-	_rotate_btn.custom_minimum_size.y = 52
+	_rotate_btn = UiTheme.icon_button("\ue41a", "Pivoter", 28)
+	_rotate_btn.custom_minimum_size.y = 62
 	_rotate_btn.tooltip_text = "Pivoter (R)"
 	_rotate_btn.pressed.connect(controller.rotate)
 	_confirm_row.add_child(_rotate_btn)
-	_cancel_btn = UiTheme.icon_button(UiTheme.I_CLOSE, "", 26)
-	_cancel_btn.custom_minimum_size = Vector2(52, 52)
+	_cancel_btn = UiTheme.icon_button(UiTheme.I_CLOSE, "", 30)
+	_cancel_btn.custom_minimum_size = Vector2(62, 62)
 	_cancel_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.BAD, 14, UiTheme.BAD.darkened(0.3), 2, 6))
 	_cancel_btn.pressed.connect(controller.cancel)
 	_confirm_row.add_child(_cancel_btn)
-	_undo_btn = UiTheme.icon_button("\ue166", "Annuler la construction", 22)
-	_undo_btn.custom_minimum_size.y = 52
+	_undo_btn = UiTheme.icon_button("\ue166", "Annuler la construction", 26)
+	_undo_btn.custom_minimum_size.y = 62
 	_undo_btn.pressed.connect(controller.undo)
 	_undo_btn.visible = false
 	_confirm_row.add_child(_undo_btn)
@@ -419,15 +449,18 @@ func _build_bottom() -> void:
 	_detail_title = UiTheme.label("", 19, UiTheme.TEXT, true)
 	dhead.add_child(_detail_title)
 	_detail_body = _wrap_label("", 14, UiTheme.MUTED)
-	_detail_body.custom_minimum_size.x = 280
+	_detail_body.custom_minimum_size.x = 300
 	dbox.add_child(_detail_body)
 	_detail_stats = UiTheme.label("", 14, UiTheme.TEXT)
 	dbox.add_child(_detail_stats)
 
 
 func _tab_button(parent: Node, code: String, text: String, color: Color) -> Button:
-	var b := UiTheme.icon_button(code, text, 20)
-	b.custom_minimum_size.y = 40
+	var b := UiTheme.icon_button(code, text, 26)
+	b.custom_minimum_size.y = 54
+	var lbl := (b.get_child(0) as HBoxContainer).get_child(1) as Label
+	lbl.add_theme_font_size_override("font_size", 20)
+	b.custom_minimum_size.x = 34 + 26 + lbl.get_minimum_size().x
 	b.toggle_mode = true
 	b.set_meta("color", color)
 	# L'icône prend la couleur de la catégorie
@@ -440,10 +473,10 @@ func _tab_button(parent: Node, code: String, text: String, color: Color) -> Butt
 func _make_card(parent: Node, d: BuildingData) -> Dictionary:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(158, 92)
+	b.custom_minimum_size = Vector2(200, 122)
 	b.pressed.connect(func() -> void:
-		if GameState.popularity < d.unlock_popularity:
-			GameState.notify.emit("Débloqué à %d de popularité" % int(d.unlock_popularity))
+		if not Progress.is_unlocked(d):
+			open_shop(d.category)
 			return
 		controller.select_building(d))
 	b.mouse_entered.connect(func() -> void: _show_detail(d))
@@ -452,10 +485,10 @@ func _make_card(parent: Node, d: BuildingData) -> Dictionary:
 
 	var col := VBoxContainer.new()
 	col.set_anchors_preset(Control.PRESET_FULL_RECT)
-	col.offset_left = 10
-	col.offset_right = -8
-	col.offset_top = 6
-	col.offset_bottom = -6
+	col.offset_left = 12
+	col.offset_right = -10
+	col.offset_top = 8
+	col.offset_bottom = -8
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_theme_constant_override("separation", 2)
 	b.add_child(col)
@@ -464,22 +497,22 @@ func _make_card(parent: Node, d: BuildingData) -> Dictionary:
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_theme_constant_override("separation", 6)
 	col.add_child(head)
-	var ic := UiTheme.icon(d.icon, 26, d.category_color())
+	var ic := UiTheme.icon(d.icon, 34, d.category_color())
 	head.add_child(ic)
-	var name_l := UiTheme.label(d.display_name, 14, UiTheme.TEXT, true)
+	var name_l := UiTheme.label(d.display_name, 18, UiTheme.TEXT, true)
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_l.custom_minimum_size.x = 100
+	name_l.custom_minimum_size.x = 128
 	head.add_child(name_l)
 
-	var eff := UiTheme.label(d.effect_text(), 12, UiTheme.MUTED)
+	var eff := UiTheme.label(d.effect_text(), 15, UiTheme.MUTED)
 	col.add_child(eff)
 	var foot := HBoxContainer.new()
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(foot)
-	var lock := UiTheme.icon(UiTheme.I_LOCK, 16, UiTheme.MUTED)
+	var lock := UiTheme.icon(UiTheme.I_TOKEN, 22, UiTheme.ACCENT)
 	foot.add_child(lock)
-	var price := UiTheme.label("", 15, UiTheme.ACCENT, true)
+	var price := UiTheme.label("", 20, UiTheme.ACCENT, true)
 	foot.add_child(price)
 	return {"button": b, "price": price, "lock": lock, "icon": ic}
 
@@ -565,7 +598,7 @@ func _build_staff_panel() -> void:
 	_staff_panel = _side_panel(box, Control.PRESET_CENTER_RIGHT, 340)
 	_panel_title(box, UiTheme.I_STAFF, "Personnel")
 	box.add_child(_wrap_label("Le personnel circule sur les allées. Salaires payés chaque jour.", 14, UiTheme.MUTED))
-	for role in [Staff.Role.CLEANER, Staff.Role.MECHANIC]:
+	for role in [Staff.Role.CLEANER, Staff.Role.MECHANIC, Staff.Role.KEEPER]:
 		var r: Staff.Role = role
 		var info: Dictionary = Catalog.STAFF[Staff.role_key(r)]
 		var card := PanelContainer.new()
@@ -574,7 +607,8 @@ func _build_staff_panel() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		card.add_child(row)
-		row.add_child(UiTheme.icon(info.icon, 30, Color("0984e3") if r == Staff.Role.CLEANER else Color("ff7675")))
+		var role_col: Color = {Staff.Role.CLEANER: Color("0984e3"), Staff.Role.MECHANIC: Color("ff7675"), Staff.Role.KEEPER: Color("6ab04c")}[r]
+		row.add_child(UiTheme.icon(info.icon, 30, role_col))
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(col)
@@ -622,9 +656,18 @@ func _build_menu() -> void:
 		save_requested.emit()
 		_open_panel(null))
 	box.add_child(save)
-	_new_game_btn = UiTheme.icon_button("", "Nouvelle partie", 20)
+	_new_game_btn = UiTheme.icon_button("", "Recommencer", 20)
 	_new_game_btn.pressed.connect(_on_new_game_pressed)
 	box.add_child(_new_game_btn)
+	var mission_btn := UiTheme.icon_button(UiTheme.I_FLAG, "Fiche de mission", 20)
+	mission_btn.visible = Objectives.in_mission()
+	mission_btn.pressed.connect(func() -> void:
+		_open_panel(null)
+		show_briefing(Objectives.mission, true))
+	box.add_child(mission_btn)
+	var home := UiTheme.icon_button(UiTheme.I_HOME, "Menu principal", 20)
+	home.pressed.connect(func() -> void: menu_requested.emit())
+	box.add_child(home)
 	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "Fermer", 20)
 	close.pressed.connect(func() -> void: _open_panel(null))
 	box.add_child(close)
@@ -910,7 +953,7 @@ func _open_panel(p: Control) -> void:
 		_selected = null
 	if p != _menu:
 		_confirm_new = false
-		_set_btn_text(_new_game_btn, "Nouvelle partie")
+		_set_btn_text(_new_game_btn, "Recommencer")
 	_update_stats()
 
 
@@ -1043,11 +1086,20 @@ func _show_detail(d: BuildingData) -> void:
 	if eff != "":
 		lines.append(eff)
 	lines.append("Coût %s · entretien %d $/jour" % [UiTheme.money(d.cost), d.upkeep])
-	if GameState.popularity < d.unlock_popularity:
-		lines.append("Débloqué à %d de popularité" % int(d.unlock_popularity))
+	if d.is_enclosure():
+		var needs: PackedStringArray = []
+		for k in d.needs:
+			var q := ""
+			if k == "plantes":
+				q = " (%d)" % int(d.needs[k])
+			needs.append(BuildingData.NEEDS[k].label + q)
+		lines.append("Besoins : " + ", ".join(needs))
+	if not Progress.is_unlocked(d):
+		lines.append("À débloquer dans la Boutique : %d tickets d'or" % Progress.price_of(d))
 	_detail_stats.text = "\n".join(lines)
 	_detail_panel.reset_size()
-	_detail_panel.position.y = _root.size.y - 180 - _detail_panel.get_combined_minimum_size().y
+	var bar_h := _bottom.size.y if _bottom.size.y > 0 else 220.0
+	_detail_panel.position.y = _root.size.y - bar_h - 20 - _detail_panel.get_combined_minimum_size().y
 
 
 func _default_description(d: BuildingData) -> String:
@@ -1062,7 +1114,7 @@ func _default_description(d: BuildingData) -> String:
 func _on_new_game_pressed() -> void:
 	if not _confirm_new:
 		_confirm_new = true
-		_set_btn_text(_new_game_btn, "Sûr ? Tout sera effacé")
+		_set_btn_text(_new_game_btn, "Sûr ? Le parc sera effacé")
 		return
 	new_game_requested.emit()
 
@@ -1116,6 +1168,16 @@ func _refresh_info() -> void:
 			_info_line(UiTheme.I_PLAY, ("En marche" if b.running else "En attente") + " · %d/%d à bord" % [b.riders.size(), b.capacity()])
 		_info_line(UiTheme.I_PEOPLE, "File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
 		_info_line(UiTheme.I_HAPPY, "Clients servis : %d" % b.total_riders)
+		if d.is_enclosure():
+			_info_line(UiTheme.I_PETS, "Bien-être des animaux : %d %%" % int(b.welfare), ParkRatings.color_for(b.welfare))
+			for k in d.needs:
+				var met: float = b.needs_met.get(k, 0.0)
+				var txt: String = BuildingData.NEEDS[k].label
+				if k == "plantes":
+					txt += " (%d/%d)" % [int(round(met * d.needs[k])), int(d.needs[k])]
+				elif k == "nourriture":
+					txt += " (%d %%)" % int(b.fed)
+				_info_line(UiTheme.I_CHECK if met >= 0.99 else UiTheme.I_CLOSE, txt, UiTheme.GOOD if met >= 0.99 else UiTheme.BAD)
 		if d.is_ride():
 			_info_line("", "Divertissement +%d (gratuit)" % int(b.appeal()), d.category_color())
 		if d.sells():
@@ -1205,7 +1267,15 @@ func _update_stats() -> void:
 	_visitors.text = "%d / %d" % [GameState.visitors_in_park, world.max_visitors()]
 	_stars.text = UiTheme.stars_text(GameState.stars())
 	_pop.text = "%d" % int(GameState.popularity)
-	_day.text = "Jour %d" % GameState.day
+	if Objectives.in_mission():
+		_day.text = "%s · J%d/%d" % [GameState.weekday_name(true), GameState.day, int(Objectives.mission.days)]
+	else:
+		_day.text = "%s · Jour %d" % [GameState.weekday_name(true), GameState.day]
+	var wi := GameState.weather_info()
+	_weather_icon.text = wi.icon
+	_weather_icon.add_theme_color_override("font_color", wi.color)
+	_tokens_label.text = str(Progress.tokens)
+	_update_mission_goals()
 	_day_bar.value = GameState.day_progress()
 	for spd in _speed_buttons:
 		_speed_buttons[spd].button_pressed = is_equal_approx(spd, GameState.speed)
@@ -1224,12 +1294,12 @@ func _update_cards() -> void:
 		var c: Dictionary = _cards[d]
 		if not c.button.visible:
 			continue
-		var locked := GameState.popularity < d.unlock_popularity
+		var locked := not Progress.is_unlocked(d)
 		c.lock.visible = locked
-		c.price.text = "Pop. %d" % int(d.unlock_popularity) if locked else UiTheme.money(d.cost)
+		c.price.text = ("%d · Boutique" % Progress.price_of(d)) if locked else UiTheme.money(d.cost)
 		c.price.add_theme_color_override("font_color",
-			UiTheme.MUTED if locked else (UiTheme.ACCENT if GameState.can_afford(d.cost) else UiTheme.BAD))
-		c.button.modulate = Color(1, 1, 1, 0.55) if locked else Color.WHITE
+			UiTheme.ACCENT if locked else (UiTheme.MONEY if GameState.can_afford(d.cost) else UiTheme.BAD))
+		c.button.modulate = Color(1, 1, 1, 0.6) if locked else Color.WHITE
 		var active := controller.selected_data() == d
 		c.button.add_theme_stylebox_override("normal",
 			UiTheme.box(UiTheme.BG_LIGHT.lightened(0.15), 12, UiTheme.ACCENT, 3) if active else UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.BORDER, 2))
@@ -1468,3 +1538,180 @@ func _set_btn_text(b: Button, text: String) -> void:
 func _set_button_content_color(b: Button, color: Color) -> void:
 	for c in b.get_child(0).get_children():
 		(c as Label).add_theme_color_override("font_color", color)
+
+
+# =====================================================================================
+# Boutique, missions
+# =====================================================================================
+
+func _build_shop() -> void:
+	_shop = ColorRect.new()
+	(_shop as ColorRect).color = Color(0, 0, 0, 0.6)
+	_shop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_shop.visible = false
+	_root.add_child(_shop)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 36 if side in ["left", "right"] else 24)
+	_shop.add_child(margin)
+	var panel := PanelContainer.new()
+	margin.add_child(panel)
+	_shop_view = ShopView.new(4)
+	_shop_view.closed.connect(func() -> void:
+		_shop.visible = false
+		_update_cards())
+	panel.add_child(_margin(_shop_view, 8))
+
+
+func open_shop(cat := BuildingData.Category.FAMILY) -> void:
+	_open_panel(null)
+	controller.cancel()
+	_shop.visible = true
+	_shop_view.show_category(cat)
+
+
+func _build_mission_overlay() -> void:
+	_mission_overlay = ColorRect.new()
+	(_mission_overlay as ColorRect).color = Color(0, 0, 0, 0.6)
+	_mission_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mission_overlay.visible = false
+	_root.add_child(_mission_overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mission_overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG, 22, UiTheme.ACCENT, 3, 16))
+	center.add_child(panel)
+	_mission_box = VBoxContainer.new()
+	_mission_box.add_theme_constant_override("separation", 14)
+	panel.add_child(_margin(_mission_box, 22))
+
+
+func _clear_mission_box() -> void:
+	for c in _mission_box.get_children():
+		_mission_box.remove_child(c)
+		c.queue_free()
+
+
+## Fiche de mission au début (ou depuis le menu)
+func show_briefing(m: Dictionary, reopen := false) -> void:
+	_clear_mission_box()
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	_mission_box.add_child(head)
+	head.add_child(UiTheme.icon(UiTheme.I_FLAG, 44, UiTheme.ACCENT))
+	var tcol := VBoxContainer.new()
+	tcol.add_theme_constant_override("separation", 0)
+	head.add_child(tcol)
+	tcol.add_child(UiTheme.label("MISSION", 15, UiTheme.ACCENT, true))
+	tcol.add_child(UiTheme.label(m.name, 30, UiTheme.TEXT, true))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(660, mini(380, int(_root.size.y) - 230))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_mission_box.add_child(scroll)
+	var brief := MissionView.briefing(m, false)
+	brief.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(brief)
+	var go := MissionView.big_button(UiTheme.I_PLAY, "Continuer" if reopen else "C'est parti !", UiTheme.GOOD)
+	go.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	go.pressed.connect(func() -> void: _mission_overlay.visible = false)
+	_mission_box.add_child(go)
+	_mission_overlay.visible = true
+
+
+## Écran de victoire (stars > 0) ou de défaite
+func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
+	_open_panel(null)
+	controller.cancel()
+	_clear_mission_box()
+	var won := stars > 0
+	var icon := UiTheme.icon(UiTheme.I_TROPHY if won else UiTheme.I_SAD, 72, UiTheme.ACCENT if won else UiTheme.BAD)
+	icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mission_box.add_child(icon)
+	var title := UiTheme.label("Mission réussie !" if won else "Mission échouée", 40, UiTheme.TEXT, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mission_box.add_child(title)
+	var sub := UiTheme.label(m.get("name", ""), 20, UiTheme.MUTED)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mission_box.add_child(sub)
+	_mission_box.add_child(MissionView.stars_row(stars, 64))
+	# Bilan
+	var stats := HBoxContainer.new()
+	stats.alignment = BoxContainer.ALIGNMENT_CENTER
+	stats.add_theme_constant_override("separation", 8)
+	_mission_box.add_child(stats)
+	stats.add_child(MissionView.chip(UiTheme.I_EVENT, "Jour %d / %d" % [GameState.day, int(m.get("days", 0))], Color("feca57")))
+	stats.add_child(MissionView.chip(UiTheme.I_PEOPLE, "%d visiteurs" % GameState.visitors_total, Color("74b9ff")))
+	stats.add_child(MissionView.chip(UiTheme.I_MONEY, UiTheme.money(GameState.money), UiTheme.MONEY))
+	if won:
+		var rew := HFlowContainer.new()
+		rew.alignment = FlowContainer.ALIGNMENT_CENTER
+		rew.add_theme_constant_override("h_separation", 6)
+		rew.add_theme_constant_override("v_separation", 6)
+		_mission_box.add_child(rew)
+		if gained > 0:
+			rew.add_child(MissionView.chip(UiTheme.I_TOKEN, "+%d tickets d'or" % gained, UiTheme.ACCENT))
+		for id in m.get("unlocks", []):
+			var d := Catalog.get_by_id(StringName(id))
+			if d:
+				rew.add_child(MissionView.chip(d.icon, "Débloqué : %s" % d.display_name, d.category_color()))
+		if stars < 3:
+			var hint := UiTheme.label("Plus rapide = plus d'étoiles (3 étoiles avant le jour %d)." % int(int(m.days) * 0.5), 15, UiTheme.MUTED)
+			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_mission_box.add_child(hint)
+	else:
+		var why := UiTheme.label("La date limite est passée. Objectifs remplis :", 17, UiTheme.MUTED)
+		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_mission_box.add_child(why)
+		for st in Objectives.mission_status():
+			var row := HBoxContainer.new()
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			row.add_theme_constant_override("separation", 6)
+			row.add_child(UiTheme.icon(UiTheme.I_CHECK if st.done else UiTheme.I_CLOSE, 20, UiTheme.GOOD if st.done else UiTheme.BAD))
+			row.add_child(UiTheme.label("%s (%s)" % [st.text, st.progress], 16, UiTheme.TEXT))
+			_mission_box.add_child(row)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 12)
+	_mission_box.add_child(buttons)
+	var home := MissionView.big_button(UiTheme.I_HOME, "Menu", UiTheme.BG_LIGHT, false)
+	home.pressed.connect(func() -> void: menu_requested.emit())
+	buttons.add_child(home)
+	if won:
+		var stay := MissionView.big_button(UiTheme.I_PLAY, "Continuer à jouer", UiTheme.BG_LIGHT, false)
+		stay.pressed.connect(func() -> void: _mission_overlay.visible = false)
+		buttons.add_child(stay)
+		if not Campaigns.next_mission(m.id).is_empty():
+			var nxt := MissionView.big_button(UiTheme.I_NEXT, "Mission suivante", UiTheme.GOOD)
+			nxt.pressed.connect(func() -> void: next_mission_requested.emit())
+			buttons.add_child(nxt)
+	else:
+		var retry := MissionView.big_button(UiTheme.I_REPLAY, "Réessayer", UiTheme.ACCENT)
+		retry.pressed.connect(func() -> void: new_game_requested.emit())
+		buttons.add_child(retry)
+	_mission_overlay.visible = true
+
+
+func _update_mission_goals() -> void:
+	if not Objectives.in_mission():
+		_mission_goals.visible = false
+		return
+	_mission_goals.visible = true
+	var status := Objectives.mission_status()
+	while _mission_goals.get_child_count() < status.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(UiTheme.icon("", 18))
+		row.add_child(UiTheme.label("", 15, UiTheme.TEXT))
+		_mission_goals.add_child(row)
+	for i in status.size():
+		var st: Dictionary = status[i]
+		var row := _mission_goals.get_child(i)
+		var ic := row.get_child(0) as Label
+		ic.text = UiTheme.I_CHECK if st.done else ""
+		ic.add_theme_color_override("font_color", UiTheme.GOOD if st.done else UiTheme.MUTED)
+		var l := row.get_child(1) as Label
+		l.text = "%s — %s" % [st.text, st.progress] if not st.done else st.text
+		l.add_theme_color_override("font_color", UiTheme.GOOD if st.done else UiTheme.TEXT)
