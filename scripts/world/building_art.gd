@@ -2270,9 +2270,20 @@ static func _bin() -> float:
 # Décor
 # =====================================================================================
 
+## Nombre stable propre à l'emplacement du bâtiment (pour varier le décor)
+static func _seed() -> int:
+	var gp := _o
+	if _ci is Node2D:
+		gp += (_ci as Node2D).position
+	return absi(int(floorf(gp.x / 32.0)) * 7 + int(floorf(gp.y / 16.0)) * 13)
+
+
 static func _tree() -> float:
 	var ca := 0.5
 	var cb := 0.5
+	match _seed() % 3:
+		1: return _tree_pine()
+		2: return _tree_birch()
 	disc(ca, cb, 0.35, 0, Color(0, 0, 0, 0.15))
 	box(ca - 0.06, cb - 0.06, ca + 0.06, cb + 0.06, 0, 16, _d.accent, false)
 	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
@@ -2285,6 +2296,38 @@ static func _tree() -> float:
 	dot(base + Vector2(-3 + sway, -36), 3.0, g.lightened(0.35))
 	return 46.0
 
+
+## Sapin : trois étages de triangles
+static func _tree_pine() -> float:
+	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	_ci.draw_rect(Rect2(base + Vector2(-2, -8), Vector2(4, 8)), c(_d.accent))
+	var g := _d.color.darkened(0.25)
+	var sway := sin(_t * 0.8 + _o.x * 0.01) * 0.8
+	for k in 3:
+		var y := -8.0 - k * 11.0
+		var w := 12.0 - k * 3.0
+		var tip := base + Vector2(sway * (k + 1) * 0.5, y - 16.0)
+		poly([base + Vector2(-w, y), base + Vector2(w, y), tip], g.lightened(k * 0.06))
+		poly([base + Vector2(0, y), base + Vector2(w, y), tip], g.darkened(0.18))
+	return 50.0
+
+
+## Bouleau : tronc blanc tacheté, couronne ovale claire
+static func _tree_birch() -> float:
+	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	line(base, base + Vector2(0, -24), Color("ecf0f1"), 3.5)
+	for k in 3:
+		line(base + Vector2(-1.5, -6 - k * 6), base + Vector2(1, -6 - k * 6), Color("2d3436"), 1.0)
+	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
+	var g := _d.color.lightened(0.15)
+	var blobs := [[-4.0, 26.0, 7.0, 0.1], [4.0, 27.0, 7.0, 0.15], [0.0, 33.0, 8.0, 0.0], [-2.0, 41.0, 6.0, -0.1], [3.0, 44.0, 4.5, -0.15]]
+	for bl in blobs:
+		var at: Vector2 = base + Vector2(bl[0] + sway * bl[1] / 40.0, -bl[1])
+		var sh: float = bl[3]
+		dot(at, bl[2], g.darkened(sh) if sh > 0 else g.lightened(-sh))
+	return 50.0
 
 static func _palm() -> float:
 	var base := lp(0.5, 0.5, 0)
@@ -2323,11 +2366,14 @@ static func _hedge() -> float:
 static func _flowers() -> float:
 	box(0.1, 0.1, 0.9, 0.9, 0, 4, Color("bdc3c7"), false)
 	poly([lp(0.16, 0.16, 4), lp(0.84, 0.16, 4), lp(0.84, 0.84, 4), lp(0.16, 0.84, 4)], Color("6d4c41"))
-	var cols := [_d.color, _d.accent, Color.WHITE, Color("a29bfe")]
-	for i in 12:
+	var palettes := [[_d.color, _d.accent, Color.WHITE, Color("a29bfe")], [Color("e74c3c"), Color("f39c12"), Color("fdcb6e"), Color.WHITE], [Color("6c5ce7"), Color("74b9ff"), Color("fd79a8"), Color.WHITE]]
+	var cols: Array = palettes[_seed() % 3]
+	for i in 10:
+		dot(lp(0.22 + fmod(i * 0.53, 0.56), 0.22 + fmod(i * 0.29, 0.56), 5), 2.2, Color("27ae60").darkened(0.1 * (i % 2)))
+	for i in 16:
 		var a := 0.22 + fmod(i * 0.37, 0.56)
 		var b := 0.22 + fmod(i * 0.61, 0.56)
-		var at := lp(a, b, 5)
+		var at := lp(a, b, 5 + (i % 3) * 1.5)
 		line(at, at + Vector2(0, -3), Color("27ae60"), 1.0)
 		for k in 4:
 			var ang := k * PI / 2.0
