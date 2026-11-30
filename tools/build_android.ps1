@@ -95,9 +95,10 @@ if (-not (Test-Path $signing)) {
 . $signing
 
 # --- Modèle de build Android (une seule fois par projet) ------------------------------------
-if (-not (Test-Path (Join-Path $root "android\build"))) {
-	Write-Host "Installation du modèle de build Android dans le projet..." -ForegroundColor Cyan
-	& $exe --headless --path $root --install-android-build-template | Out-Null
+# --install-android-build-template ne s'utilise qu'avec --export-release : on l'ajoute à l'export.
+$installTemplate = -not (Test-Path (Join-Path $root "android\build"))
+if ($installTemplate) {
+	Write-Host "Le modèle de build Android sera installé pendant ce premier export." -ForegroundColor Cyan
 }
 
 # --- Numéro de version ---------------------------------------------------------------------
@@ -115,7 +116,10 @@ if (-not $NoBump) {
 New-Item -ItemType Directory -Force -Path (Join-Path $root "build") | Out-Null
 $out = Join-Path $root "build\build-it-v$name-$code.aab"
 Write-Host "Export de la version $name (code $code)..." -ForegroundColor Cyan
-& $exe --headless --path $root --export-release "Android" $out
+$exportArgs = @("--headless", "--path", $root)
+if ($installTemplate) { $exportArgs += "--install-android-build-template" }
+$exportArgs += @("--export-release", "Android", $out)
+& $exe @exportArgs
 if (-not (Test-Path $out)) {
 	throw "L'export a échoué : lis les erreurs ci-dessus (souvent : SDK Android ou JDK non configurés dans Godot > Éditeur > Paramètres de l'éditeur > Export > Android)."
 }
