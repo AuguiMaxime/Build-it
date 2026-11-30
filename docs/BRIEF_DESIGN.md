@@ -114,3 +114,13 @@ GDScript : Godot est configuré pour traiter certains avertissements comme des e
 - La liste des bâtiments retravaillés, avec 1 ou 2 captures avant/après.
 - Ce que tu proposes de changer hors de ton périmètre, s'il y a lieu (ex. « le bloc sanitaire mériterait une taille 2×1 »).
 - Les pistes pour la session suivante.
+
+## 9. Conventions ajoutées (session design du 30/11/2026)
+
+- **Outils partagés** dans `building_art.gd` : `walls`, `flat_roof`, `shed_roof`, `door_b`, `shopfront_b`, `awning_b`, `side_windows`, `parasol`, `planter`, `cross_top/b/a`, `shop_sign`, `wc_picto`, `frustum`, `dome`, `star`, `world_normal`, `face_dark`, `_seed`.
+- **Commerces « house »** : `_house()` aiguille par `_d.id` vers une fonction par bâtiment (`_burger`, `_restaurant`…). Les ids inconnus (dont le cinéma) gardent `_house_classic()`.
+- **Éléments devant la façade** (terrasse, cornet géant…) : quand la façade est cachée, on les dessine *avant* le bâtiment, sinon *après*.
+- **Enseigne** : `shop_sign()` la met sur la façade si elle est visible, sinon au sommet du toit. Un emblème géant (burger, étoile, croix) peut la remplacer.
+- **Stands** : `_stall_goods` (comptoir), `_stall_extra` (au sol, coin avant droit), `_stall_top` (au-dessus de l'auvent).
+- **Variantes de décor** : `_seed()` donne un nombre stable selon l'emplacement (formes d'arbres, palettes de fleurs).
+- **Galerie** : les gros plans démolissent la rangée précédente, on peut donc demander autant d'ids qu'on veut.
