@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Génère les captures de la galerie de design des bâtiments (Build-it).
 

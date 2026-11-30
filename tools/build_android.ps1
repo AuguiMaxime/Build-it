@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Construit l'AAB signé de Build-it, prêt à envoyer dans la Google Play Console.
 

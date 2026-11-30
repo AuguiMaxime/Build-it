@@ -1,2 +1,4 @@
 # Normalize EOL for all files that Git considers text files.
 * text=auto eol=lf
+# Scripts PowerShell : UTF-8 avec BOM pour Windows PowerShell 5
+*.ps1 text eol=crlf
