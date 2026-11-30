@@ -984,7 +984,60 @@ static func _coaster(loop: bool) -> float:
 	return top + 14.0
 
 
+## Catapulte : deux pylônes en treillis, élastiques en V, pod sphérique propulsé
+static func _catapult() -> float:
+	plaza()
+	var ca := _w * 0.5
+	var cb := _dp * 0.5
+	var H := 120.0
+	box(ca - 0.45, cb - 0.45, ca + 0.45, cb + 0.45, 0, 5, Color("b2bec3"))
+	fence(6.0, _d.accent)
+	# Pylônes le long de l'axe a, de l'arrière vers l'avant
+	var feet := [Vector2(0.35, cb), Vector2(_w - 0.35, cb)]
+	feet.sort_custom(func(x, y): return lw(x.x, x.y).x + lw(x.x, x.y).y < lw(y.x, y.y).x + lw(y.x, y.y).y)
+	var tops := []
+	for q: Vector2 in feet:
+		var base := lp(q.x, q.y, 0)
+		var lean := (lp(ca, cb, 0) - base) * 0.25
+		var tip := base + lean + Vector2(0, -H)
+		tops.append(tip)
+		for s in [-3.5, 3.5]:
+			line(base + Vector2(s, 0), tip + Vector2(s * 0.5, 0), _d.color.darkened(0.2), 2.5)
+		var steps := 12
+		for k in steps:
+			var p0 := base.lerp(tip, float(k) / steps)
+			var p1 := base.lerp(tip, float(k + 1) / steps)
+			var w0 := lerpf(3.5, 1.75, float(k) / steps)
+			var w1 := lerpf(3.5, 1.75, float(k + 1) / steps)
+			line(p0 + Vector2(-w0, 0), p1 + Vector2(w1, 0), _d.color, 1.0)
+		dot(tip + Vector2(0, -3), 2.5, Color("ff7675") if fmod(_t, 1.0) < 0.5 else Color("ffeaa7"))
+	# Pod : au repos dans son berceau ; en marche, tiré puis propulsé et qui rebondit
+	var ph := fmod(_t * 0.25, 1.0) if _on else 0.0
+	var ride_h := 10.0
+	if _on:
+		if ph < 0.15:
+			ride_h = 10.0
+		else:
+			var k := (ph - 0.15) / 0.85
+			ride_h = 10.0 + (H - 30.0) * absf(sin(k * PI * 2.5)) * exp(-k * 2.2)
+	var pod := lp(ca, cb, ride_h + 9)
+	var t0: Vector2 = tops[0]
+	var t1: Vector2 = tops[1]
+	line(t0, pod, Color("2d3436"), 1.2)
+	line(t1, pod, Color("2d3436"), 1.2)
+	# Berceau de départ
+	cylinder(ca, cb, 0.3, 5, 9, Color("636e72"))
+	_ci.draw_circle(pod, 10.0, c(_d.accent.darkened(0.3)))
+	_ci.draw_circle(pod, 9.0, c(_d.accent))
+	_ci.draw_rect(Rect2(pod + Vector2(-6, -3), Vector2(12, 5)), c(Color("dff9fb")))
+	person(pod + Vector2(-2.5, 2), Color("fdcb6e"))
+	person(pod + Vector2(2.5, 2), Color("74b9ff"))
+	_ci.draw_circle(pod + Vector2(-3, -5), 2.0, c(Color(1, 1, 1, 0.5)))
+	return H + 12.0
+
 static func _tower() -> float:
+	if _d.id == &"catapult":
+		return _catapult()
 	plaza()
 	var ca := _w * 0.5
 	var cb := _dp * 0.5
