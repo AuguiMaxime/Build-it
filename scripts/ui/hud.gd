@@ -162,7 +162,7 @@ func is_over_ui(screen_pos: Vector2) -> bool:
 
 ## Ferme panneaux et dialogue. Renvoie true si quelque chose était ouvert.
 func close_panels() -> bool:
-	if _mission_overlay.visible and Objectives.mission_over:
+	if _mission_overlay.visible and (Objectives.mission_over or GameState.days_in_red >= GameState.BANKRUPT_DAYS):
 		return false # écran de fin : on choisit avec les boutons
 	var was_open := _dialog.visible or _shop.visible or _mission_overlay.visible
 	_shop.visible = false
@@ -1356,6 +1356,9 @@ func _on_destroy_pressed() -> void:
 func _update_stats() -> void:
 	_money.text = UiTheme.money(GameState.money)
 	_money.add_theme_color_override("font_color", UiTheme.BAD if GameState.money < 0 else UiTheme.TEXT)
+	if GameState.money < 0:
+		_money.tooltip_text = "Dans le rouge : faillite dans %d jour(s)" % (GameState.BANKRUPT_DAYS - GameState.days_in_red)
+	_money.add_theme_color_override("font_color", UiTheme.BAD if GameState.money < 0 else UiTheme.TEXT)
 	var net := GameState.net_yesterday()
 	_money_delta.text = ("+" if net >= 0 else "") + "%d/j" % net
 	_money_delta.add_theme_color_override("font_color", UiTheme.MONEY if net >= 0 else UiTheme.BAD)
@@ -1729,7 +1732,7 @@ func show_briefing(m: Dictionary, reopen := false) -> void:
 
 
 ## Écran de victoire (stars > 0) ou de défaite
-func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
+func show_mission_end(m: Dictionary, stars: int, gained: int, reason := "") -> void:
 	_open_panel(null)
 	controller.cancel()
 	_clear_mission_box()
@@ -1737,19 +1740,23 @@ func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
 	var icon := UiTheme.icon(UiTheme.I_TROPHY if won else UiTheme.I_SAD, 72, UiTheme.ACCENT if won else UiTheme.BAD)
 	icon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mission_box.add_child(icon)
-	var title := UiTheme.label("Mission réussie !" if won else "Mission échouée", 40, UiTheme.TEXT, true)
+	var title_text := "Mission réussie !" if won else "Mission échouée"
+	if reason == "faillite":
+		title_text = "Faillite !"
+	var title := UiTheme.label(title_text, 40, UiTheme.TEXT, true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mission_box.add_child(title)
-	var sub := UiTheme.label(m.get("name", ""), 20, UiTheme.MUTED)
+	var sub := UiTheme.label(m.get("name", "Jeu libre"), 20, UiTheme.MUTED)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mission_box.add_child(sub)
-	_mission_box.add_child(MissionView.stars_row(stars, 64))
+	if not m.is_empty():
+		_mission_box.add_child(MissionView.stars_row(stars, 64))
 	# Bilan
 	var stats := HBoxContainer.new()
 	stats.alignment = BoxContainer.ALIGNMENT_CENTER
 	stats.add_theme_constant_override("separation", 8)
 	_mission_box.add_child(stats)
-	stats.add_child(MissionView.chip(UiTheme.I_EVENT, "Jour %d / %d" % [GameState.day, int(m.get("days", 0))], Color("feca57")))
+	stats.add_child(MissionView.chip(UiTheme.I_EVENT, ("Jour %d / %d" % [GameState.day, int(m.days)]) if not m.is_empty() else "Jour %d" % GameState.day, Color("feca57")))
 	stats.add_child(MissionView.chip(UiTheme.I_PEOPLE, "%d visiteurs" % GameState.visitors_total, Color("74b9ff")))
 	stats.add_child(MissionView.chip(UiTheme.I_MONEY, UiTheme.money(GameState.money), UiTheme.MONEY))
 	if won:
@@ -1768,6 +1775,10 @@ func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
 			var hint := UiTheme.label("Plus rapide = plus d'étoiles (3 étoiles avant le jour %d)." % int(int(m.days) * 0.5), 15, UiTheme.MUTED)
 			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			_mission_box.add_child(hint)
+	elif reason == "faillite":
+		var why := UiTheme.label("La caisse est restée dans le rouge %d jours de suite.\nSurveillez l'entretien, les salaires et la nourriture des animaux !" % GameState.BANKRUPT_DAYS, 17, UiTheme.MUTED)
+		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_mission_box.add_child(why)
 	else:
 		var why := UiTheme.label("La date limite est passée. Objectifs remplis :", 17, UiTheme.MUTED)
 		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1790,12 +1801,12 @@ func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
 		var stay := MissionView.big_button(UiTheme.I_PLAY, "Continuer à jouer", UiTheme.BG_LIGHT, false)
 		stay.pressed.connect(func() -> void: _mission_overlay.visible = false)
 		buttons.add_child(stay)
-		if not Campaigns.next_mission(m.id).is_empty():
+		if not m.is_empty() and not Campaigns.next_mission(m.id).is_empty():
 			var nxt := MissionView.big_button(UiTheme.I_NEXT, "Mission suivante", UiTheme.GOOD)
 			nxt.pressed.connect(func() -> void: next_mission_requested.emit())
 			buttons.add_child(nxt)
 	else:
-		var retry := MissionView.big_button(UiTheme.I_REPLAY, "Réessayer", UiTheme.ACCENT)
+		var retry := MissionView.big_button(UiTheme.I_REPLAY, "Réessayer" if not m.is_empty() else "Nouvelle partie", UiTheme.ACCENT)
 		retry.pressed.connect(func() -> void: new_game_requested.emit())
 		buttons.add_child(retry)
 	_mission_overlay.visible = true

@@ -60,7 +60,7 @@ static func _ride(id: StringName, name: String, cat: int, icon: String, art: Str
 		wear: float, pop: float, desc: String, extra := {}) -> BuildingData:
 	var props := {"id": id, "display_name": name, "category": cat, "icon": icon, "art": art,
 		"size": size, "color": color, "accent": accent, "cost": cost,
-		"upkeep": int(cost * 0.03), "appeal": appeal, "capacity": capacity, "duration": duration,
+		"upkeep": Economy.ride_upkeep(cost), "appeal": appeal, "capacity": capacity, "duration": duration,
 		"wear": wear, "unlock_popularity": pop, "description": desc, "height": 40.0}
 	props.merge(extra, true)
 	return _make(props)
@@ -72,7 +72,7 @@ static func _shop(id: StringName, name: String, cat: int, icon: String, art: Str
 		pop: float, desc: String, extra := {}) -> BuildingData:
 	var props := {"id": id, "display_name": name, "category": cat, "icon": icon, "art": art,
 		"size": size, "color": color, "accent": accent, "cost": cost,
-		"upkeep": maxi(0, int(cost * 0.025)), "ticket_price": price, "capacity": capacity,
+		"upkeep": Economy.shop_upkeep(cost), "ticket_price": price, "capacity": capacity,
 		"duration": duration, "max_queue": 4 + capacity * 2, "unlock_popularity": pop,
 		"description": desc, "appeal": 4.0, "height": 30.0}
 	props.merge(extra, true)
@@ -83,7 +83,7 @@ static func _decor(id: StringName, name: String, icon: String, art: StringName, 
 		color: Color, accent: Color, cost: int, appeal: float, pop: float, desc := "") -> BuildingData:
 	return _make({"id": id, "display_name": name, "category": BuildingData.Category.DECOR,
 		"icon": icon, "art": art, "size": size, "color": color, "accent": accent, "cost": cost,
-		"upkeep": int(cost * 0.01), "appeal": appeal, "unlock_popularity": pop,
+		"upkeep": Economy.decor_upkeep(cost), "appeal": appeal, "unlock_popularity": pop,
 		"description": desc, "capacity": 0, "height": 20.0})
 
 

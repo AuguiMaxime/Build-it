@@ -2609,6 +2609,14 @@ static func _enclosure() -> float:
 	var sb := 0.15
 	box(sa, sb, sa + 0.7, sb + 0.55, 0, 10, Color("a1784c"))
 	gable(sa - 0.05, sb - 0.05, sa + 0.75, sb + 0.6, 10, 16, Color("6d4c41"))
+	# Décors propres à chaque espèce présente (3 emplacements)
+	var species := []
+	for sp in animals:
+		if not species.has(sp):
+			species.append(sp)
+	var slots := [Vector2(_w * 0.74, _dp * 0.74), Vector2(_w * 0.3, _dp * 0.8), Vector2(_w * 0.55, _dp * 0.5)]
+	for k in mini(species.size(), slots.size()):
+		_species_decor(species[k], slots[k].x, slots[k].y, has_pool, pool, pr)
 	# Animaux (8 au plus à l'écran), triés de l'arrière vers l'avant
 	var shown := []
 	for i in mini(animals.size(), 8):
@@ -2755,3 +2763,102 @@ static func _animal(at: Vector2, sp: StringName, f: float, in_water: bool, i: in
 				sell(o + Vector2(10, -8 + bob * 0.5), 4.5, 3.5, col)
 				sell(o + Vector2(12, -7), 2.5, 1.6, acc)
 	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+
+## Décor de l'enclos selon l'espèce, autour du point (a, b) de l'enclos
+static func _species_decor(sp: StringName, a: float, b: float, has_pool: bool, pool: Vector2, pr: float) -> void:
+	var s := minf(1.0, minf(_w, _dp) / 3.0) # plus petit dans les petits enclos
+	match sp:
+		&"rabbit":
+			# Terriers et carottes
+			for k in 2:
+				var q := lp(a - 0.25 + k * 0.45, b - k * 0.2, 0)
+				sell(q, 6 * s, 3 * s, Color("8d6e4a"))
+				sell(q + Vector2(0, 0.5), 3 * s, 1.6 * s, Color("3e2723"))
+			for k in 3:
+				var q := lp(a + 0.1 * k, b + 0.25, 0)
+				poly([q + Vector2(-1.5, -1), q + Vector2(1.5, -1), q + Vector2(0, 5)], Color("ff8c1a"))
+				line(q + Vector2(0, -1), q + Vector2(-1, -4), Color("4caf50"), 1.2)
+		&"goat":
+			# Plateforme d'escalade en bois avec rampe
+			box(a - 0.35, b - 0.3, a + 0.35, b + 0.3, 0, 12 * s, Color("a1784c"))
+			for k in 4:
+				line(lp(a - 0.35, b - 0.3 + k * 0.2, 12 * s), lp(a + 0.35, b - 0.3 + k * 0.2, 12 * s), Color("7a5530"), 1.0)
+			poly([lp(a + 0.35, b - 0.25, 12 * s), lp(a + 0.35, b + 0.25, 12 * s), lp(a + 0.95, b + 0.25, 0), lp(a + 0.95, b - 0.25, 0)], Color("8d6e4a"))
+		&"flamingo":
+			# Roseaux et nénuphars
+			for k in 6:
+				var q := lp(a + (k % 3) * 0.12 - 0.12, b + (k / 3) * 0.12, 0)
+				var sway := sin(_t * 1.4 + k) * 1.5
+				line(q, q + Vector2(sway, -12 - (k % 2) * 4), Color("6b8e23"), 1.4)
+				sell(q + Vector2(sway, -13 - (k % 2) * 4), 1.2, 3, Color("8d6e4a"))
+			if has_pool:
+				for k in 3:
+					var lq := lp(pool.x + cos(k * 2.1) * pr * 0.5, pool.y + sin(k * 2.1) * pr * 0.4, 0.6)
+					sell(lq, 4, 2, Color("66bb6a"))
+					_ci.draw_circle(lq + Vector2(1, -1), 1.2, c(Color("ff8fab")))
+		&"penguin":
+			# Igloo et plaques de glace
+			var q := lp(a, b, 0)
+			_ci.draw_colored_polygon(ellipse(a, b, 0.42 * s, 0, PI, TAU), c(Color("f5f6fa")))
+			var dome := PackedVector2Array()
+			for i in 13:
+				var ang := PI + PI * i / 12.0
+				dome.append(q + Vector2(cos(ang) * 15 * s, sin(ang) * 14 * s))
+			_ci.draw_colored_polygon(dome, c(Color("f5f6fa")))
+			_ci.draw_polyline(dome, c(Color("c8d6e5")), 1.2)
+			for i in 3:
+				line(q + Vector2(-12 * s, -4 - i * 4 * s), q + Vector2(12 * s, -4 - i * 4 * s), Color("dfe6e9"), 1.0)
+			sell(q + Vector2(4 * s, -3 * s), 4 * s, 4 * s, Color("2f3640"))
+			for k in 2:
+				var f := lp(a - 0.6 + k * 0.3, b + 0.35, 0)
+				poly([f + Vector2(-7, 0), f + Vector2(-2, -3), f + Vector2(6, -1), f + Vector2(3, 3)], Color("ffffff"))
+		&"zebra":
+			# Termitière et hautes herbes
+			var q := lp(a, b, 0)
+			poly([q + Vector2(-7, 0), q + Vector2(-3, -18), q + Vector2(1, -22), q + Vector2(4, -15), q + Vector2(7, 0)], Color("b07a4a"))
+			poly([q + Vector2(1, -22), q + Vector2(4, -15), q + Vector2(7, 0), q + Vector2(1, 1)], Color("8d5e36"))
+			for k in 8:
+				var g := lp(a - 0.5 + k * 0.13, b + 0.3 + (k % 2) * 0.1, 0)
+				line(g, g + Vector2(sin(_t + k) * 1.5, -8), Color("c5b358"), 1.2)
+		&"giraffe":
+			# Mangeoire haute sur poteau
+			var q := lp(a, b, 0)
+			line(q, q + Vector2(0, -36), Color("6d4c41"), 3.0)
+			poly([q + Vector2(-8, -40), q + Vector2(8, -40), q + Vector2(6, -33), q + Vector2(-6, -33)], Color("8d6e4a"))
+			for k in 5:
+				line(q + Vector2(-7 + k * 3.5, -40), q + Vector2(-8 + k * 3.5, -45 - (k % 2) * 2), Color("c5b358"), 1.5)
+		&"lion":
+			# Grand rocher plat où se prélasser + arbre mort
+			var q := lp(a, b, 0)
+			poly([q + Vector2(-16, 0), q + Vector2(-12, -12), q + Vector2(10, -16), q + Vector2(16, -6), q + Vector2(12, 2)], Color("a1887f"))
+			poly([q + Vector2(-12, -12), q + Vector2(10, -16), q + Vector2(14, -14), q + Vector2(-9, -10)], Color("bcaaa4"))
+			var tq := lp(a - 0.6, b - 0.4, 0)
+			line(tq, tq + Vector2(2, -20), Color("5d4037"), 2.5)
+			line(tq + Vector2(1, -12), tq + Vector2(-7, -18), Color("5d4037"), 1.8)
+			line(tq + Vector2(2, -17), tq + Vector2(8, -24), Color("5d4037"), 1.6)
+		&"polar":
+			# Grotte de glace et congères
+			var q := lp(a, b, 0)
+			poly([q + Vector2(-16, 0), q + Vector2(-10, -18), q + Vector2(6, -22), q + Vector2(16, -2)], Color("dfe9f3"))
+			poly([q + Vector2(6, -22), q + Vector2(16, -2), q + Vector2(10, 1)], Color("b8cfe0"))
+			sell(q + Vector2(-2, -4), 6, 5, Color("34495e"))
+			for k in 2:
+				sell(lp(a - 0.7 + k * 0.9, b + 0.4, 0), 8, 3, Color("f5f6fa"))
+		&"elephant":
+			# Bain de boue, rondins et abreuvoir
+			_ci.draw_colored_polygon(ellipse(a, b, 0.5 * s, 0), c(Color("7b5e3b")))
+			_ci.draw_colored_polygon(ellipse(a, b, 0.36 * s, 0.3), c(Color("8d6e4a")))
+			for k in 2:
+				var lq := lp(a - 0.5, b - 0.5 + k * 0.25, 0)
+				line(lq, lq + Vector2(18, 9), Color("6d4c41"), 4.0)
+				_ci.draw_circle(lq, 2.2, c(Color("a1887f")))
+			box(a + 0.5, b - 0.6, a + 0.9, b - 0.4, 0, 5, Color("95a5a6"))
+			poly([lp(a + 0.53, b - 0.57, 5), lp(a + 0.87, b - 0.57, 5), lp(a + 0.87, b - 0.43, 5), lp(a + 0.53, b - 0.43, 5)], Color("74b9ff"))
+		&"hippo":
+			# Berge boueuse et troncs flottants
+			_ci.draw_colored_polygon(ellipse(a, b, 0.45 * s, 0), c(Color("6d5a3a")))
+			for k in 2:
+				var lq := lp(a - 0.3 + k * 0.35, b - 0.2 + k * 0.3, 0.5)
+				line(lq, lq + Vector2(14, -4), Color("5d4037"), 3.5)

@@ -180,4 +180,4 @@ static func popularity_from(values: Dictionary) -> float:
 
 ## Prix d'entrée que les visiteurs trouvent juste, selon la qualité du parc.
 static func fair_entry_fee(values: Dictionary) -> int:
-	return int(round(4.0 + values.get("fun", 0.0) * 0.12 + values.get("variety", 0.0) * 0.04 + values.get("beauty", 0.0) * 0.03))
+	return Economy.fair_entry_fee(values, GameState.ride_appeal)

@@ -9,9 +9,11 @@ signal notify(text: String)
 signal review_added(review: Dictionary)
 
 const START_MONEY := 6000
+## Faillite : la partie est perdue après autant de jours de suite dans le rouge
+const BANKRUPT_DAYS := 5
 const DAY_LENGTH := 60.0 ## secondes de jeu par journée
 const MIN_FEE := 0
-const MAX_FEE := 50
+const MAX_FEE := Economy.MAX_FEE
 
 ## Catégories de finances (clé -> libellé)
 const INCOME_LABELS := {
@@ -83,6 +85,9 @@ var review_sum: int = 0
 var review_recent: float = 0.0
 
 var _day_timer: float = 0.0
+## Jours consécutifs terminés avec une caisse négative
+var days_in_red: int = 0
+signal bankrupt
 ## false dans le menu : le temps ne s'écoule pas
 var active := false
 
@@ -110,7 +115,7 @@ const SAVED_FIELDS := [
 	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
 	"income_today", "expense_today", "income_yesterday", "expense_yesterday",
 	"complaints", "_day_timer", "auto_hire", "auto_repair", "reviews", "review_count", "review_sum", "review_recent",
-	"weather", "start_weekday",
+	"weather", "start_weekday", "days_in_red",
 ]
 
 
@@ -139,6 +144,7 @@ func reset() -> void:
 	review_recent = 0.0
 	_day_timer = 0.0
 	mods = {}
+	days_in_red = 0
 	start_weekday = 0
 	weather = "soleil"
 	set_speed(1.0)
@@ -284,14 +290,16 @@ func spend(amount: int, category := "construction") -> bool:
 	return true
 
 
-## Dépense automatique (entretien, salaires...). Pas de dette : on ne paie que
-## ce qu'on a, la caisse ne descend jamais sous 0.
+## Dépense automatique (entretien, salaires, nourriture...) : toujours payée,
+## la caisse peut passer dans le rouge. On ne peut alors plus rien acheter, et
+## après BANKRUPT_DAYS jours de suite dans le rouge, c'est la faillite.
 func charge(amount: int, category: String) -> void:
-	var paid := mini(amount, maxi(0, money))
-	if paid < amount:
-		notify.emit("Caisse vide : %s payé en partie" % EXPENSE_LABELS.get(category, category).to_lower())
-	if paid > 0:
-		_add_expense(paid, category)
+	if amount <= 0:
+		return
+	var was_positive := money >= 0
+	_add_expense(amount, category)
+	if was_positive and money < 0:
+		notify.emit("Caisse dans le rouge ! Réduisez les coûts ou revendez des bâtiments.")
 
 
 func earn(amount: int, category: String) -> void:
@@ -387,6 +395,15 @@ func _end_day() -> void:
 	day += 1
 	_roll_weather()
 	day_passed.emit(day)
+	# Les dépenses du jour (entretien, salaires...) viennent d'être payées
+	if money < 0:
+		days_in_red += 1
+		if days_in_red >= BANKRUPT_DAYS:
+			bankrupt.emit()
+			return
+		notify.emit("Caisse dans le rouge : faillite dans %d jour(s) si ça continue !" % (BANKRUPT_DAYS - days_in_red))
+		return
+	days_in_red = 0
 	var net := net_yesterday()
 	var info := weather_info()
 	notify.emit("%s, jour %d (%s) — bilan d'hier : %s%d $" % [weekday_name(), day, info.label.to_lower(), "+" if net >= 0 else "", net])

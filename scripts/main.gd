@@ -51,6 +51,7 @@ func _ready() -> void:
 	Objectives.campaign_won.connect(_on_campaign_won)
 	Objectives.mission_won.connect(_on_mission_won)
 	Objectives.mission_lost.connect(_on_mission_lost)
+	GameState.bankrupt.connect(_on_bankrupt)
 	Objectives.mission_goal_done.connect(func(t: String) -> void: GameState.notify.emit("Objectif rempli : %s" % t))
 
 	# Bornes de la caméra = étendue de la carte iso
@@ -65,7 +66,10 @@ func _ready() -> void:
 		if SaveGame.last_offline_gain > 0 and _mission.is_empty():
 			hud.show_dialog("Bon retour !",
 				"Pendant vos %d minutes d'absence, le parc a rapporté %d $." % [SaveGame.last_offline_minutes, SaveGame.last_offline_gain])
-		if Objectives.mission_over:
+		if GameState.days_in_red >= GameState.BANKRUPT_DAYS:
+			GameState.set_speed(0.0)
+			hud.show_mission_end(_mission, 0, 0, "faillite")
+		elif Objectives.mission_over:
 			hud.show_mission_end(_mission, Objectives.mission_result, 0)
 	elif not _mission.is_empty():
 		hud.show_briefing(_mission)
@@ -127,6 +131,15 @@ func _on_mission_won(stars: int) -> void:
 func _on_mission_lost() -> void:
 	GameState.set_speed(0.0)
 	hud.show_mission_end(_mission, 0, 0)
+	_save(false)
+
+
+func _on_bankrupt() -> void:
+	if not _mission.is_empty():
+		Objectives.mission_over = true
+		Objectives.mission_result = 0
+	GameState.set_speed(0.0)
+	hud.show_mission_end(_mission, 0, 0, "faillite")
 	_save(false)
 
 

@@ -210,10 +210,11 @@ func _ready() -> void:
 	assert(world2.litter_at(dirty) == 0)
 	print("Déchets ramassés en %.0f s de jeu" % waited)
 
-	# --- Pas de dette : les charges ne font jamais passer sous 0 ---
+	# --- Les charges peuvent faire passer dans le rouge, on ne peut plus rien acheter ---
 	GameState.money = 30
 	GameState.charge(500, "salaires")
-	assert(GameState.money == 0)
+	assert(GameState.money == -470)
+	assert(not GameState.spend(10))
 	GameState.money = 5000
 
 	# --- Personnel / bulldozer ---
