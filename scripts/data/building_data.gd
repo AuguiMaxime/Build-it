@@ -117,7 +117,7 @@ func effect_text() -> String:
 		Category.FAMILY, Category.THRILL:
 			return "Fun +%d · %d places" % [int(appeal), capacity]
 		Category.ZOO:
-			return "%d cases · à remplir d'animaux" % (size.x * size.y)
+			return "%d cases · dès %d $/jour" % [size.x * size.y, size.x * size.y * 2]
 		Category.FOOD, Category.DRINK, Category.SHOP:
 			return "Vend %d $" % ticket_price
 		Category.DECOR:

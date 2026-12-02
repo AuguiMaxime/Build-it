@@ -12,13 +12,15 @@ extends RefCounted
 
 ## Sols d'enclos : un sol peut remplir lui-même certains besoins
 const HABITATS := {
-	"prairie": {"label": "Prairie", "color": Color("8bc34a"), "gives": {"plantes": 1}},
-	"savane": {"label": "Savane", "color": Color("d4c07a"), "gives": {"plantes": 1}},
-	"rocheux": {"label": "Rocailles", "color": Color("b0a690"), "gives": {"rochers": 1}},
-	"banquise": {"label": "Banquise", "color": Color("e3f2fd"), "gives": {"eau": 1}},
-	"marais": {"label": "Marais", "color": Color("8d9e5a"), "gives": {"eau": 1}},
+	"prairie": {"label": "Prairie", "color": Color("8bc34a"), "gives": {"plantes": 1}, "cell_cost": 2},
+	"savane": {"label": "Savane", "color": Color("d4c07a"), "gives": {"plantes": 1}, "cell_cost": 3},
+	"rocheux": {"label": "Rocailles", "color": Color("b0a690"), "gives": {"rochers": 1}, "cell_cost": 3},
+	"banquise": {"label": "Banquise", "color": Color("e3f2fd"), "gives": {"eau": 1}, "cell_cost": 8},
+	"marais": {"label": "Marais", "color": Color("8d9e5a"), "gives": {"eau": 1}, "cell_cost": 5},
 }
 const HABITAT_ORDER := ["prairie", "savane", "rocheux", "banquise", "marais"]
+## Entretien quotidien d'un enclos = nombre de cases × "cell_cost" du sol
+## (la banquise réfrigérée coûte bien plus cher que la prairie).
 ## Changer le sol : prix fixe + par case
 const HABITAT_BASE_COST := 150
 const HABITAT_CELL_COST := 15

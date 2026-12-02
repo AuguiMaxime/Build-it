@@ -1255,8 +1255,11 @@ func _refresh_info() -> void:
 				_info_line("", "Place : %d / %d cases" % [b.space_used(), b.space_total()],
 					UiTheme.BAD if b.space_used() > b.space_total() else UiTheme.TEXT)
 				_info_line("", "Nourriture : %d $/jour · gamelle %d %%" % [b.food_cost(), int(b.fed)], UiTheme.MUTED)
-				for prob in b.problems.slice(0, 3):
-					_info_line(UiTheme.I_CLOSE, prob, UiTheme.BAD)
+			_info_line("", "Entretien de l'enclos : %d $/jour (%d cases × %d $, sol %s)" % [b.pen_upkeep(), b.space_total(),
+				int(Animals.HABITATS[b.habitat].cell_cost), Animals.HABITATS[b.habitat].label.to_lower()], UiTheme.MUTED)
+			_info_line("", "Coût total : %d $/jour" % b.daily_cost(), UiTheme.ACCENT)
+			for prob in b.problems.slice(0, 3):
+				_info_line(UiTheme.I_CLOSE, prob, UiTheme.BAD)
 		if d.is_ride() and not (d.is_enclosure() and b.animals.is_empty()):
 			_info_line("", "Divertissement +%d (gratuit)" % int(b.appeal()), d.category_color())
 		if d.sells():
@@ -1266,7 +1269,8 @@ func _refresh_info() -> void:
 			_info_line(UiTheme.I_CHECK, effects)
 		if world.access_cells(b).is_empty():
 			_info_line(UiTheme.I_WARNING, "Pas relié à un chemin !", UiTheme.BAD)
-	_info_line(UiTheme.I_TRENDING_DOWN, "Entretien : %d $/jour" % b.upkeep(), UiTheme.MUTED)
+	if not d.is_enclosure():
+		_info_line(UiTheme.I_TRENDING_DOWN, "Entretien : %d $/jour" % b.upkeep(), UiTheme.MUTED)
 
 	_info_price.text = "%d $" % b.ticket_price
 	var vf := b.value_factor()
@@ -1847,7 +1851,7 @@ func _rebuild_zoo_box() -> void:
 		var hd: Dictionary = Animals.HABITATS[h]
 		var hb := Button.new()
 		hb.focus_mode = Control.FOCUS_NONE
-		hb.text = hd.label
+		hb.text = "%s %d $/j" % [hd.label, b.space_total() * int(hd.cell_cost)]
 		hb.add_theme_font_size_override("font_size", 14)
 		var cur: bool = b.habitat == h
 		hb.add_theme_stylebox_override("normal", UiTheme.box(Color(hd.color, 0.9 if cur else 0.25), 10, UiTheme.ACCENT if cur else Color(hd.color, 0.6), 2 if cur else 1, 4))

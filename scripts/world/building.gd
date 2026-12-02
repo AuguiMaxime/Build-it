@@ -163,7 +163,15 @@ func throughput() -> float:
 func upkeep() -> int:
 	if natural:
 		return 0
+	if data.is_enclosure():
+		return pen_upkeep()
 	return int(data.upkeep * (1.0 + 0.4 * (level - 1)) * float(GameState.mod("upkeep", 1.0)))
+
+
+## Entretien d'un enclos : selon sa taille et son sol
+func pen_upkeep() -> int:
+	var rate: int = Animals.HABITATS.get(habitat, Animals.HABITATS.prairie).cell_cost
+	return int(space_total() * rate * (1.0 + 0.2 * (level - 1)) * float(GameState.mod("upkeep", 1.0)))
 
 
 ## Coût quotidien total (entretien + nourriture des animaux)
