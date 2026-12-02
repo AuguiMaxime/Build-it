@@ -81,9 +81,9 @@ static func briefing(m: Dictionary, with_title := true) -> VBoxContainer:
 	box.add_child(rew)
 	rew.add_child(chip(UiTheme.I_TOKEN, "%d tickets d'or par étoile" % int(m.tokens), UiTheme.ACCENT))
 	for id in m.get("unlocks", []):
-		var d := Catalog.get_by_id(StringName(id))
-		if d:
-			rew.add_child(chip(d.icon, d.display_name, d.category_color()))
+		var ch := unlock_chip(String(id), "")
+		if ch:
+			rew.add_child(ch)
 	var limit := int(m.days)
 	box.add_child(UiTheme.label("3 étoiles avant le jour %d · 2 étoiles avant le jour %d" % [int(limit * 0.5), int(limit * 0.75)], 14, UiTheme.MUTED))
 	return box
@@ -95,6 +95,19 @@ static func _section(code: String, text: String) -> HBoxContainer:
 	row.add_child(UiTheme.icon(code, 22, UiTheme.ACCENT))
 	row.add_child(UiTheme.label(text, 19, UiTheme.TEXT, true))
 	return row
+
+
+## Puce d'un déblocage (bâtiment ou animal « animal_<id> »)
+static func unlock_chip(id: String, prefix: String) -> PanelContainer:
+	if id.begins_with("animal_"):
+		var info := Animals.info(StringName(id.trim_prefix("animal_")))
+		if info.is_empty():
+			return null
+		return chip(UiTheme.I_PETS, prefix + info.name, Color("c8a165"))
+	var d := Catalog.get_by_id(StringName(id))
+	if d == null:
+		return null
+	return chip(d.icon, prefix + d.display_name, d.category_color())
 
 
 ## Gros bouton coloré du style « jeu vidéo »

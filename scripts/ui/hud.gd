@@ -49,6 +49,12 @@ var _cards_scroll: ScrollContainer
 var _tab_buttons: Dictionary = {} ## Category -> Button
 var _tool_buttons: Dictionary = {} ## "path"/"bulldoze" -> Button
 var _cards: Dictionary = {} ## BuildingData -> {button, price, lock}
+var _animal_cards: Dictionary = {} ## id d'espèce -> {button, price, lock}
+## Animal choisi dans la barre : le prochain enclos touché le reçoit
+var _pending_animal: StringName = &""
+var _zoo_box: VBoxContainer
+var _info_scroll: ScrollContainer
+var _info_content: VBoxContainer
 var _category: BuildingData.Category = BuildingData.Category.FAMILY
 var _hint_panel: PanelContainer
 var _hint: Label
@@ -387,6 +393,8 @@ func _build_bottom() -> void:
 	_cards_scroll.add_child(row)
 	for d in Catalog.all():
 		_cards[d] = _make_card(row, d)
+	for id in Animals.ORDER:
+		_animal_cards[id] = _make_animal_card(row, id)
 
 	# Aide contextuelle + bouton Construire, au-dessus de la barre
 	_hint_panel = PanelContainer.new()
@@ -517,10 +525,74 @@ func _make_card(parent: Node, d: BuildingData) -> Dictionary:
 	return {"button": b, "price": price, "lock": lock, "icon": ic}
 
 
+func _make_animal_card(parent: Node, id: StringName) -> Dictionary:
+	var info := Animals.info(id)
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(200, 122)
+	b.visible = false
+	b.pressed.connect(func() -> void:
+		if not Progress.is_animal_unlocked(id):
+			open_shop(BuildingData.Category.ZOO)
+			return
+		_set_pending_animal(&"" if _pending_animal == id else id))
+	b.tooltip_text = "%s\n%s" % [info.desc, Animals.needs_text(id)]
+	parent.add_child(b)
+	var col := VBoxContainer.new()
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	col.offset_left = 12
+	col.offset_right = -10
+	col.offset_top = 8
+	col.offset_bottom = -8
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 2)
+	b.add_child(col)
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_theme_constant_override("separation", 6)
+	col.add_child(head)
+	var ic := UiTheme.icon(UiTheme.I_PETS, 34, info.color if info.color.v < 0.9 else Color("c8a165"))
+	head.add_child(ic)
+	var name_l := UiTheme.label(info.name, 18, UiTheme.TEXT, true)
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_l)
+	col.add_child(UiTheme.label("Fun +%d · %d $/jour" % [int(info.appeal), int(info.food)], 15, UiTheme.MUTED))
+	var foot := HBoxContainer.new()
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(foot)
+	var lock := UiTheme.icon(UiTheme.I_TOKEN, 22, UiTheme.ACCENT)
+	foot.add_child(lock)
+	var price := UiTheme.label("", 20, UiTheme.ACCENT, true)
+	foot.add_child(price)
+	return {"button": b, "price": price, "lock": lock}
+
+
+func _set_pending_animal(id: StringName) -> void:
+	if _pending_animal == id:
+		return
+	_pending_animal = id
+	if id != &"":
+		controller.cancel()
+		var info := Animals.info(id)
+		_on_mode_changed("Touchez un enclos pour y mettre : %s (%s). Retouchez la carte pour arrêter." % [info.name, UiTheme.money(int(info.price))])
+	else:
+		_on_mode_changed("")
+	_update_cards()
+
+
 func _build_info_panel() -> void:
 	var box := VBoxContainer.new()
-	_info = _side_panel(box, Control.PRESET_TOP_RIGHT, 330)
+	var outer := VBoxContainer.new()
+	_info = _side_panel(outer, Control.PRESET_TOP_RIGHT, 330)
 	_info.position.y = 66
+	# Défile si le contenu (enclos du zoo...) dépasse la hauteur de l'écran
+	_info_scroll = ScrollContainer.new()
+	_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(_info_scroll)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 10)
+	_info_scroll.add_child(box)
+	_info_content = box
 
 	_info_header = PanelContainer.new()
 	box.add_child(_info_header)
@@ -540,6 +612,10 @@ func _build_info_panel() -> void:
 	_info_body = VBoxContainer.new()
 	_info_body.add_theme_constant_override("separation", 3)
 	box.add_child(_info_body)
+
+	_zoo_box = VBoxContainer.new()
+	_zoo_box.add_theme_constant_override("separation", 6)
+	box.add_child(_zoo_box)
 
 	_info_cond_row = HBoxContainer.new()
 	box.add_child(_info_cond_row)
@@ -979,6 +1055,10 @@ func _select_category(cat: BuildingData.Category, from_user := false) -> void:
 		_tab_buttons[k].button_pressed = k == cat and _cards_scroll.visible
 	for d: BuildingData in _cards:
 		_cards[d].button.visible = d.category == cat
+	for id in _animal_cards:
+		_animal_cards[id].button.visible = cat == BuildingData.Category.ZOO
+	if cat != BuildingData.Category.ZOO:
+		_set_pending_animal(&"")
 	_cards_scroll.scroll_horizontal = 0
 	_update_cards()
 
@@ -1087,13 +1167,7 @@ func _show_detail(d: BuildingData) -> void:
 		lines.append(eff)
 	lines.append("Coût %s · entretien %d $/jour" % [UiTheme.money(d.cost), d.upkeep])
 	if d.is_enclosure():
-		var needs: PackedStringArray = []
-		for k in d.needs:
-			var q := ""
-			if k == "plantes":
-				q = " (%d)" % int(d.needs[k])
-			needs.append(BuildingData.NEEDS[k].label + q)
-		lines.append("Besoins : " + ", ".join(needs))
+		lines.append("Construisez l'enclos, choisissez son sol puis achetez des animaux (onglet Zoo).")
 	if not Progress.is_unlocked(d):
 		lines.append("À débloquer dans la Boutique : %d tickets d'or" % Progress.price_of(d))
 	_detail_stats.text = "\n".join(lines)
@@ -1130,6 +1204,8 @@ func show_building(b: Building) -> void:
 		if _info.visible:
 			_open_panel(null)
 		return
+	if _pending_animal != &"" and b.data.is_enclosure():
+		world.add_animal(b, _pending_animal)
 	_open_panel(_info)
 	_selected = b
 	b.selected = true
@@ -1140,6 +1216,7 @@ func show_building(b: Building) -> void:
 	_info_cat.text = d.category_label()
 	_info_price_row.visible = d.sells()
 	_info_cond_row.visible = b.can_break()
+	_rebuild_zoo_box()
 	_refresh_info()
 
 
@@ -1153,6 +1230,7 @@ func _refresh_info() -> void:
 	var d := b.data
 	for c in _info_body.get_children():
 		c.queue_free()
+	_refresh_zoo_box()
 	if d.description != "":
 		_info_body.add_child(_wrap_label(d.description, 14, UiTheme.MUTED))
 	if b.level > 1:
@@ -1164,25 +1242,26 @@ func _refresh_info() -> void:
 	else:
 		if b.broken:
 			_info_line(UiTheme.I_WARNING, "EN PANNE", UiTheme.BAD)
-		elif d.is_ride():
+		elif d.is_ride() and not d.is_enclosure():
 			_info_line(UiTheme.I_PLAY, ("En marche" if b.running else "En attente") + " · %d/%d à bord" % [b.riders.size(), b.capacity()])
-		_info_line(UiTheme.I_PEOPLE, "File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
-		_info_line(UiTheme.I_HAPPY, "Clients servis : %d" % b.total_riders)
+		if not d.is_enclosure():
+			_info_line(UiTheme.I_PEOPLE, "File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
+		_info_line(UiTheme.I_HAPPY, ("Visiteurs venus : %d" if d.is_enclosure() else "Clients servis : %d") % b.total_riders)
 		if d.is_enclosure():
-			_info_line(UiTheme.I_PETS, "Bien-être des animaux : %d %%" % int(b.welfare), ParkRatings.color_for(b.welfare))
-			for k in d.needs:
-				var met: float = b.needs_met.get(k, 0.0)
-				var txt: String = BuildingData.NEEDS[k].label
-				if k == "plantes":
-					txt += " (%d/%d)" % [int(round(met * d.needs[k])), int(d.needs[k])]
-				elif k == "nourriture":
-					txt += " (%d %%)" % int(b.fed)
-				_info_line(UiTheme.I_CHECK if met >= 0.99 else UiTheme.I_CLOSE, txt, UiTheme.GOOD if met >= 0.99 else UiTheme.BAD)
-		if d.is_ride():
+			if b.animals.is_empty():
+				_info_line(UiTheme.I_WARNING, "Enclos vide : ajoutez des animaux", UiTheme.ACCENT)
+			else:
+				_info_line(UiTheme.I_PETS, "Bien-être des animaux : %d %%" % int(b.welfare), ParkRatings.color_for(b.welfare))
+				_info_line("", "Place : %d / %d cases" % [b.space_used(), b.space_total()],
+					UiTheme.BAD if b.space_used() > b.space_total() else UiTheme.TEXT)
+				_info_line("", "Nourriture : %d $/jour · gamelle %d %%" % [b.food_cost(), int(b.fed)], UiTheme.MUTED)
+				for prob in b.problems.slice(0, 3):
+					_info_line(UiTheme.I_CLOSE, prob, UiTheme.BAD)
+		if d.is_ride() and not (d.is_enclosure() and b.animals.is_empty()):
 			_info_line("", "Divertissement +%d (gratuit)" % int(b.appeal()), d.category_color())
 		if d.sells():
 			_info_line(UiTheme.I_MONEY, "Recettes : %s" % UiTheme.money(b.total_revenue), UiTheme.MONEY)
-		var effects := _effects_text(d)
+		var effects := "" if d.is_enclosure() else _effects_text(d)
 		if effects != "":
 			_info_line(UiTheme.I_CHECK, effects)
 		if world.access_cells(b).is_empty():
@@ -1203,13 +1282,25 @@ func _refresh_info() -> void:
 		_info_upgrade.disabled = not GameState.can_afford(b.upgrade_cost())
 	if not _confirm_destroy:
 		_set_btn_text(_info_destroy, "Démolir +%s" % UiTheme.money(b.total_invested() / 2))
+	_fit_info.call_deferred()
+
+
+func _fit_info() -> void:
+	var h := _info_content.get_combined_minimum_size().y
+	var max_h := _root.size.y - _info.position.y - 30.0
+	_info_scroll.custom_minimum_size.y = minf(h, max_h)
+	_info.reset_size()
 
 
 func _info_line(code: String, text: String, color := UiTheme.TEXT) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.add_child(UiTheme.icon(code, 18, Color(color, 0.8)))
-	row.add_child(UiTheme.label(text, 15, color))
+	var l := UiTheme.label(text, 15, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size.x = 220
+	row.add_child(l)
 	_info_body.add_child(row)
 
 
@@ -1290,6 +1381,19 @@ func _update_stats() -> void:
 
 
 func _update_cards() -> void:
+	for id in _animal_cards:
+		var ac: Dictionary = _animal_cards[id]
+		if not ac.button.visible:
+			continue
+		var info := Animals.info(id)
+		var locked := not Progress.is_animal_unlocked(id)
+		ac.lock.visible = locked
+		ac.price.text = ("%d · Boutique" % Animals.token_price(id)) if locked else UiTheme.money(int(info.price))
+		ac.price.add_theme_color_override("font_color",
+			UiTheme.ACCENT if locked else (UiTheme.MONEY if GameState.can_afford(int(info.price)) else UiTheme.BAD))
+		ac.button.modulate = Color(1, 1, 1, 0.6) if locked else Color.WHITE
+		ac.button.add_theme_stylebox_override("normal",
+			UiTheme.box(UiTheme.BG_LIGHT.lightened(0.15), 12, UiTheme.ACCENT, 3) if _pending_animal == id else UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.BORDER, 2))
 	for d: BuildingData in _cards:
 		var c: Dictionary = _cards[d]
 		if not c.button.visible:
@@ -1653,9 +1757,9 @@ func show_mission_end(m: Dictionary, stars: int, gained: int) -> void:
 		if gained > 0:
 			rew.add_child(MissionView.chip(UiTheme.I_TOKEN, "+%d tickets d'or" % gained, UiTheme.ACCENT))
 		for id in m.get("unlocks", []):
-			var d := Catalog.get_by_id(StringName(id))
-			if d:
-				rew.add_child(MissionView.chip(d.icon, "Débloqué : %s" % d.display_name, d.category_color()))
+			var ch := MissionView.unlock_chip(String(id), "Débloqué : ")
+			if ch:
+				rew.add_child(ch)
 		if stars < 3:
 			var hint := UiTheme.label("Plus rapide = plus d'étoiles (3 étoiles avant le jour %d)." % int(int(m.days) * 0.5), 15, UiTheme.MUTED)
 			hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1715,3 +1819,122 @@ func _update_mission_goals() -> void:
 		var l := row.get_child(1) as Label
 		l.text = "%s — %s" % [st.text, st.progress] if not st.done else st.text
 		l.add_theme_color_override("font_color", UiTheme.GOOD if st.done else UiTheme.TEXT)
+
+
+
+# =====================================================================================
+# Zoo : gestion d'un enclos (sol et animaux)
+# =====================================================================================
+
+## Reconstruit les boutons (sol, animaux) : seulement quand le contenu change,
+## pour ne pas recréer les boutons sous le doigt du joueur.
+func _rebuild_zoo_box() -> void:
+	for c in _zoo_box.get_children():
+		_zoo_box.remove_child(c)
+		c.queue_free()
+	var b := _selected
+	_zoo_box.visible = is_instance_valid(b) and b.data.is_enclosure()
+	if not _zoo_box.visible:
+		return
+	_zoo_box.set_meta("sig", _zoo_signature(b))
+	# Sol
+	_zoo_box.add_child(UiTheme.label("Sol de l'enclos · changer : %s" % UiTheme.money(world.habitat_cost(b)), 14, UiTheme.MUTED))
+	var hab := HFlowContainer.new()
+	hab.add_theme_constant_override("h_separation", 4)
+	hab.add_theme_constant_override("v_separation", 4)
+	_zoo_box.add_child(hab)
+	for h in Animals.HABITAT_ORDER:
+		var hd: Dictionary = Animals.HABITATS[h]
+		var hb := Button.new()
+		hb.focus_mode = Control.FOCUS_NONE
+		hb.text = hd.label
+		hb.add_theme_font_size_override("font_size", 14)
+		var cur: bool = b.habitat == h
+		hb.add_theme_stylebox_override("normal", UiTheme.box(Color(hd.color, 0.9 if cur else 0.25), 10, UiTheme.ACCENT if cur else Color(hd.color, 0.6), 2 if cur else 1, 4))
+		hb.add_theme_color_override("font_color", UiTheme.BG if cur else UiTheme.TEXT)
+		var hh: String = h
+		hb.pressed.connect(func() -> void:
+			if world.set_habitat(b, hh):
+				_rebuild_zoo_box())
+		hab.add_child(hb)
+	# Animaux présents
+	var counts := {}
+	for id in b.animals:
+		counts[id] = counts.get(id, 0) + 1
+	if not counts.is_empty():
+		_zoo_box.add_child(UiTheme.label("Animaux", 14, UiTheme.MUTED))
+	for id in counts:
+		var info := Animals.info(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		_zoo_box.add_child(row)
+		row.add_child(UiTheme.icon(UiTheme.I_PETS, 18, Color("c8a165")))
+		var w: float = b.species_welfare.get(id, b.welfare)
+		var l := UiTheme.label("%s ×%d · %d %%" % [info.name, counts[id], int(w)], 15, ParkRatings.color_for(w))
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		var minus := _small_button("−", "Revendre (+%s)" % UiTheme.money(int(info.price) / 2))
+		var sid: StringName = id
+		minus.pressed.connect(func() -> void:
+			if world.remove_animal(b, sid):
+				_rebuild_zoo_box())
+		row.add_child(minus)
+		var plus := _small_button("+", "Acheter (%s)" % UiTheme.money(int(info.price)))
+		plus.pressed.connect(func() -> void:
+			if world.add_animal(b, sid):
+				_rebuild_zoo_box())
+		row.add_child(plus)
+	# Ajouter une espèce
+	_zoo_box.add_child(UiTheme.label("Ajouter un animal", 14, UiTheme.MUTED))
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 4)
+	flow.add_theme_constant_override("v_separation", 4)
+	_zoo_box.add_child(flow)
+	for id in Animals.ORDER:
+		if counts.has(id):
+			continue
+		var info := Animals.info(id)
+		var open := Progress.is_animal_unlocked(id)
+		var ab := Button.new()
+		ab.focus_mode = Control.FOCUS_NONE
+		ab.add_theme_font_size_override("font_size", 14)
+		ab.text = ("+ %s %s" % [info.name, UiTheme.money(int(info.price))]) if open else ("%s · Boutique" % info.name)
+		ab.tooltip_text = "%s\n%s" % [info.desc, Animals.needs_text(id)]
+		ab.modulate = Color.WHITE if open else Color(1, 1, 1, 0.55)
+		var good: bool = info.habitat == b.habitat
+		ab.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.BG_LIGHT, 10, UiTheme.GOOD if good and open else UiTheme.BORDER, 2 if good and open else 1, 4))
+		var sid: StringName = id
+		ab.pressed.connect(func() -> void:
+			if not Progress.is_animal_unlocked(sid):
+				open_shop(BuildingData.Category.ZOO)
+				return
+			if world.add_animal(b, sid):
+				_rebuild_zoo_box())
+		flow.add_child(ab)
+	_zoo_box.add_child(UiTheme.label("Contour vert : espèce adaptée à ce sol", 12, UiTheme.MUTED))
+
+
+func _zoo_signature(b: Building) -> String:
+	return "%s|%s|%d" % [b.habitat, ",".join(b.animals.map(func(a): return String(a))), Progress.unlocked.size()]
+
+
+func _refresh_zoo_box() -> void:
+	var b := _selected
+	if is_instance_valid(b) and b.data.is_enclosure():
+		if _zoo_box.get_meta("sig", "") != _zoo_signature(b):
+			_rebuild_zoo_box()
+		else:
+			# Pourcentages de bien-être à jour, sans recréer les boutons
+			pass
+	elif _zoo_box.visible:
+		_zoo_box.visible = false
+
+
+func _small_button(text: String, tip: String) -> Button:
+	var bt := Button.new()
+	bt.focus_mode = Control.FOCUS_NONE
+	bt.text = text
+	bt.tooltip_text = tip
+	bt.custom_minimum_size = Vector2(36, 32)
+	bt.add_theme_font_size_override("font_size", 18)
+	return bt

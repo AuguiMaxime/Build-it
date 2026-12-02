@@ -103,7 +103,7 @@ func refresh() -> void:
 	if not is_inside_tree():
 		return
 	_tokens.text = str(Progress.tokens)
-	_count.text = "%d / %d bâtiments débloqués" % [Progress.unlocked_count(), Catalog.all().size()]
+	_count.text = "%d / %d plans débloqués (bâtiments et animaux)" % [Progress.unlocked_count(), Catalog.all().size() + Animals.ORDER.size()]
 	for c in _grid.get_children():
 		c.queue_free()
 	var items := Catalog.of_category(_category)
@@ -115,11 +115,33 @@ func refresh() -> void:
 		return a.cost < b.cost)
 	for d in items:
 		_grid.add_child(_card(d))
+	if _category == BuildingData.Category.ZOO:
+		var ids := Animals.ORDER.duplicate()
+		ids.sort_custom(func(a: StringName, b: StringName) -> bool:
+			var ua := Progress.is_animal_unlocked(a)
+			var ub := Progress.is_animal_unlocked(b)
+			if ua != ub:
+				return not ua
+			return Animals.info(a).price < Animals.info(b).price)
+		for id in ids:
+			_grid.add_child(_animal_card(id))
+
+
+func _animal_card(id: StringName) -> Control:
+	var info := Animals.info(id)
+	return _generic_card(Progress.is_animal_unlocked(id), Animals.token_price(id), UiTheme.I_PETS, Color("c8a165"),
+		info.name, info.desc, "%s · %d $/jour · %s" % [UiTheme.money(int(info.price)), int(info.food), Animals.needs_text(id)],
+		func() -> bool: return Progress.buy_animal(id))
 
 
 func _card(d: BuildingData) -> Control:
-	var owned := Progress.is_unlocked(d)
-	var price := Progress.price_of(d)
+	return _generic_card(Progress.is_unlocked(d), Progress.price_of(d), d.icon, d.category_color(), d.display_name,
+		d.description if d.description != "" else d.effect_text(), "%s · %s" % [d.effect_text(), UiTheme.money(d.cost)],
+		func() -> bool: return Progress.buy(d))
+
+
+func _generic_card(owned: bool, price: int, icon: String, color: Color, title: String, description: String,
+		stats: String, buy_fn: Callable) -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p.custom_minimum_size = Vector2(250, 150)
@@ -131,18 +153,21 @@ func _card(d: BuildingData) -> Control:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
 	col.add_child(head)
-	head.add_child(UiTheme.icon(d.icon, 32, d.category_color()))
-	var name_l := UiTheme.label(d.display_name, 19, UiTheme.TEXT, true)
+	head.add_child(UiTheme.icon(icon, 32, color))
+	var name_l := UiTheme.label(title, 19, UiTheme.TEXT, true)
 	name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_l.custom_minimum_size.x = 120
 	head.add_child(name_l)
-	var desc := UiTheme.label(d.description if d.description != "" else d.effect_text(), 14, UiTheme.MUTED)
+	var desc := UiTheme.label(description, 14, UiTheme.MUTED)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.custom_minimum_size.x = 200
 	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(desc)
-	col.add_child(UiTheme.label("%s · %s" % [d.effect_text(), UiTheme.money(d.cost)], 14, UiTheme.TEXT))
+	var st := UiTheme.label(stats, 14, UiTheme.TEXT)
+	st.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	st.custom_minimum_size.x = 200
+	col.add_child(st)
 	if owned:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
@@ -159,7 +184,7 @@ func _card(d: BuildingData) -> Control:
 			for c in buy.get_child(0).get_children():
 				(c as Label).add_theme_color_override("font_color", UiTheme.BG)
 		buy.pressed.connect(func() -> void:
-			if Progress.buy(d):
-				GameState.notify.emit("%s débloqué !" % d.display_name))
+			if buy_fn.call():
+				GameState.notify.emit("%s débloqué !" % title))
 		col.add_child(buy)
 	return p

@@ -17,7 +17,7 @@ const WELCOME_TOKENS := 10
 ## Bâtiments disponibles dès le départ
 const STARTER := [
 	&"carousel", &"teacups", &"hotdog", &"drinks", &"balloons", &"toilets", &"bench", &"bin",
-	&"tree", &"hedge", &"flowers", &"lamp", &"zoo_rabbits",
+	&"tree", &"hedge", &"flowers", &"lamp", &"zoo_pen_2", &"zoo_pen_3",
 ]
 
 var tokens: int = 0
@@ -47,6 +47,22 @@ static func price_of(d: BuildingData) -> int:
 	return maxi(2, int(round(sqrt(float(d.cost)) / 4.0)))
 
 
+func is_animal_unlocked(id: StringName) -> bool:
+	return Animals.STARTER.has(id) or unlocked.has(Animals.unlock_key(id))
+
+
+func buy_animal(id: StringName) -> bool:
+	var price := Animals.token_price(id)
+	if is_animal_unlocked(id) or tokens < price:
+		return false
+	tokens -= price
+	unlocked[Animals.unlock_key(id)] = true
+	save_profile()
+	tokens_changed.emit(tokens)
+	unlocks_changed.emit()
+	return true
+
+
 func can_buy(d: BuildingData) -> bool:
 	return not is_unlocked(d) and tokens >= price_of(d)
 
@@ -73,6 +89,9 @@ func unlocked_count() -> int:
 	var n := 0
 	for d in Catalog.all():
 		if is_unlocked(d):
+			n += 1
+	for a in Animals.ORDER:
+		if is_animal_unlocked(a):
 			n += 1
 	return n
 

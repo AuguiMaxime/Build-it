@@ -18,7 +18,7 @@ func _ready() -> void:
 	SaveGame.delete(SaveGame.MISSION_PATH)
 	Progress.tokens = 46
 	Progress.mission_stars = {"c1_pre": 3, "c1_fete": 2, "c1_lac": 3, "c1_foret": 1}
-	for id in ["pizza", "souvenirs", "bumper_cars", "coffee", "zoo_goats", "zoo_flamingos", "fountain", "haunted_house"]:
+	for id in ["pizza", "souvenirs", "bumper_cars", "coffee", "animal_goat", "animal_flamingo", "fountain", "haunted_house"]:
 		Progress.unlocked[StringName(id)] = true
 
 	var menu: Control = load("res://scenes/menu.tscn").instantiate()
@@ -38,6 +38,8 @@ func _ready() -> void:
 	# Mission zoo : on construit quelques enclos
 	for d in Catalog.all():
 		Progress.unlocked[d.id] = true
+	for a in Animals.ORDER:
+		Progress.unlocked[Animals.unlock_key(a)] = true
 	Progress.start_mission("c2_zoo", true)
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
@@ -52,20 +54,30 @@ func _ready() -> void:
 	for b in world.buildings.duplicate():
 		if b.natural and Vector2(b.origin - e).length() < 16.0:
 			world.demolish(b)
+	for x in range(-16, 17, 8):
+		world.own_chunk_of(e + Vector2i(x, -20))
 	for i in range(7, 18):
 		world.place_path(e + Vector2i(0, -i))
 	for x in range(-9, 10):
 		world.place_path(e + Vector2i(x, -12))
-	var pens := [[&"zoo_elephants", Vector2i(1, -11), 0], [&"zoo_giraffes", Vector2i(-4, -11), 0],
-		[&"zoo_penguins", Vector2i(-7, -16), 1], [&"zoo_lions", Vector2i(1, -16), 0], [&"zoo_flamingos", Vector2i(5, -15), 0],
-		[&"zoo_zebras", Vector2i(-4, -16), 0], [&"zoo_rabbits", Vector2i(2, -6), 1]]
+	var pens := [[&"zoo_pen_4", Vector2i(1, -11), "savane", [&"elephant", &"elephant"]],
+		[&"zoo_pen_4", Vector2i(-5, -11), "savane", [&"giraffe", &"giraffe", &"zebra", &"zebra"]],
+		[&"zoo_pen_3", Vector2i(-7, -16), "banquise", [&"penguin", &"penguin", &"penguin", &"penguin"]],
+		[&"zoo_pen_4", Vector2i(1, -17), "rocheux", [&"lion", &"lion"]],
+		[&"zoo_pen_3", Vector2i(6, -16), "marais", [&"flamingo", &"flamingo", &"flamingo", &"hippo"]],
+		[&"zoo_pen_3", Vector2i(-4, -16), "prairie", []],
+		[&"zoo_pen_2", Vector2i(2, -6), "prairie", [&"rabbit", &"rabbit", &"rabbit"]]]
 	for p in pens:
 		var d := Catalog.get_by_id(p[0])
 		var o: Vector2i = e + p[1]
 		var r := world.best_rotation(o + (d.footprint(0) - Vector2i.ONE) / 2, d)
 		var b := world.place_building(d, o, false, maxi(0, r))
 		if b == null:
-			print("  impossible : ", p[0])
+			print("  impossible : ", p[0], p[1])
+			continue
+		world.set_habitat(b, p[2])
+		for a in p[3]:
+			world.add_animal(b, a)
 	for c in [Vector2i(6, -9), Vector2i(-8, -9), Vector2i(-5, -7), Vector2i(4, -8), Vector2i(-2, -4), Vector2i(3, -4), Vector2i(-9, -13), Vector2i(9, -13)]:
 		world.place_building(Catalog.get_by_id(&"tree"), e + c)
 	world.place_building(Catalog.get_by_id(&"rocks"), e + Vector2i(5, -17))
@@ -84,6 +96,10 @@ func _ready() -> void:
 	if pen:
 		controller_select(main, pen)
 		await _snap("jeu_3_enclos")
+	var empty := world.building_at(e + Vector2i(-4, -16))
+	if empty:
+		controller_select(main, empty)
+		await _snap("jeu_3b_enclos_vide")
 	hud.close_panels()
 	hud.show_mission_end(Objectives.mission, 3, 15)
 	await _snap("jeu_4_victoire")

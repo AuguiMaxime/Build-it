@@ -24,11 +24,11 @@ const CATEGORY_INFO := {
 
 ## Besoins possibles des animaux (clé -> libellé, icône)
 const NEEDS := {
-	"plantes": {"label": "Végétation autour de l'enclos", "icon": "\uea35"},
-	"eau": {"label": "Bassin, fontaine ou lac à côté", "icon": "\ue798"},
-	"rochers": {"label": "Rochers à proximité", "icon": "\ue564"},
-	"calme": {"label": "Calme : pas de sensations fortes à côté", "icon": "\ue04f"},
-	"nourriture": {"label": "Nourri par un soigneur", "icon": "\ue56c"},
+	"plantes": {"label": "Végétation autour de l'enclos", "short": "arbres", "icon": "\uea35"},
+	"eau": {"label": "Bassin, fontaine ou lac à côté", "short": "eau", "icon": "\ue798"},
+	"rochers": {"label": "Rochers à proximité", "short": "rochers", "icon": "\ue564"},
+	"calme": {"label": "Calme : pas de sensations fortes à côté", "short": "calme", "icon": "\ue04f"},
+	"nourriture": {"label": "Nourri par un soigneur", "short": "soigneur", "icon": "\ue56c"},
 }
 
 @export var id: StringName
@@ -89,7 +89,7 @@ func is_ride() -> bool:
 
 
 func is_enclosure() -> bool:
-	return species != &""
+	return art == &"enclosure"
 
 
 func sells() -> bool:
@@ -117,7 +117,7 @@ func effect_text() -> String:
 		Category.FAMILY, Category.THRILL:
 			return "Fun +%d · %d places" % [int(appeal), capacity]
 		Category.ZOO:
-			return "Fun +%d · %d besoins" % [int(appeal), needs.size()]
+			return "%d cases · à remplir d'animaux" % (size.x * size.y)
 		Category.FOOD, Category.DRINK, Category.SHOP:
 			return "Vend %d $" % ticket_price
 		Category.DECOR:

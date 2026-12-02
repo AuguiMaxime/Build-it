@@ -568,10 +568,15 @@ func _try_spawn_visitor() -> void:
 
 func _on_day_passed(_day: int) -> void:
 	var total := 0
+	var food := 0
 	for b in buildings:
 		total += b.upkeep()
+		if b.data.is_enclosure():
+			food += b.food_cost()
 	if total > 0:
 		GameState.charge(total, "entretien")
+	if food > 0:
+		GameState.charge(food, "animaux")
 	var salaries := 0
 	for st in staff:
 		salaries += Catalog.STAFF[Staff.role_key(st.role)].salary
@@ -773,23 +778,79 @@ func _draw_water() -> void:
 
 # --- Zoo --------------------------------------------------------------------------------
 
+## Enclos qui contiennent des animaux
 func enclosure_count(needing_food := false) -> int:
 	var n := 0
 	for b in buildings:
-		if b.data.is_enclosure() and (not needing_food or b.data.needs.has("nourriture")):
+		if b.data.is_enclosure() and not b.animals.is_empty():
 			n += 1
 	return n
 
 
-## Bien-être moyen des animaux (100 s'il n'y en a pas)
+func animal_count() -> int:
+	var n := 0
+	for b in buildings:
+		if b.data.is_enclosure():
+			n += b.animals.size()
+	return n
+
+
+## Bien-être moyen des animaux, pondéré par leur nombre (100 s'il n'y en a pas)
 func average_welfare() -> float:
 	var s := 0.0
 	var n := 0
 	for b in buildings:
-		if b.data.is_enclosure():
-			s += b.welfare
-			n += 1
+		if b.data.is_enclosure() and not b.animals.is_empty():
+			s += b.welfare * b.animals.size()
+			n += b.animals.size()
 	return 100.0 if n == 0 else s / n
+
+
+## Achète un animal et le met dans l'enclos
+func add_animal(b: Building, id: StringName) -> bool:
+	var info := Animals.info(id)
+	if info.is_empty() or not b.data.is_enclosure():
+		return false
+	if not Progress.is_animal_unlocked(id):
+		GameState.notify.emit("%s : à débloquer dans la Boutique" % info.name)
+		return false
+	if not GameState.spend(int(info.price), "animaux"):
+		return false
+	b.animals.append(id)
+	b.welfare = minf(b.welfare, 70.0)
+	update_zoo(0.0)
+	float_text(b.global_position + Vector2(0, -50), "+1 %s" % info.name.to_lower(), UiTheme.GOOD)
+	b.queue_redraw()
+	buildings_changed.emit()
+	return true
+
+
+## Revend un animal (moitié du prix)
+func remove_animal(b: Building, id: StringName) -> bool:
+	var i := b.animals.find(id)
+	if i < 0:
+		return false
+	b.animals.remove_at(i)
+	GameState.earn(int(Animals.info(id).price) / 2, "reventes")
+	update_zoo(0.0)
+	b.queue_redraw()
+	buildings_changed.emit()
+	return true
+
+
+func habitat_cost(b: Building) -> int:
+	return Animals.HABITAT_BASE_COST + Animals.HABITAT_CELL_COST * b.space_total()
+
+
+func set_habitat(b: Building, h: String) -> bool:
+	if b.habitat == h or not Animals.HABITATS.has(h):
+		return false
+	if not GameState.spend(habitat_cost(b), "construction"):
+		return false
+	b.habitat = h
+	update_zoo(0.0)
+	b.queue_redraw()
+	return true
 
 
 ## Met à jour la nourriture et le bien-être de chaque enclos.
@@ -797,19 +858,72 @@ func update_zoo(dt: float) -> void:
 	for b in buildings:
 		if not b.data.is_enclosure():
 			continue
-		if b.data.needs.has("nourriture"):
-			b.fed = maxf(0.0, b.fed - FEED_DECAY * dt)
-		b.needs_met = zoo_needs(b)
-		var target := 0.0
-		for k in b.needs_met:
-			target += b.needs_met[k]
-		target = 100.0 * target / maxf(1.0, b.needs_met.size())
-		b.welfare = move_toward(b.welfare, target, 4.0 * dt)
+		if b.animals.is_empty():
+			b.fed = 100.0
+			b.welfare = 100.0
+			b.needs_met = zoo_needs(b)
+			b.problems = PackedStringArray()
+			b.species_welfare = {}
+			continue
+		b.fed = maxf(0.0, b.fed - FEED_DECAY * dt)
+		var env := zoo_needs(b)
+		b.needs_met = env
+		var problems: PackedStringArray = []
+		var space_f := minf(1.0, float(b.space_total()) / maxf(1.0, b.space_used()))
+		if space_f < 1.0:
+			problems.append("Trop d'animaux : %d cases pour %d demandées" % [b.space_total(), b.space_used()])
+		var food_f := clampf(b.fed / 40.0, 0.0, 1.0)
+		if food_f < 1.0:
+			problems.append("Les animaux ont faim : embauchez un soigneur")
+		var has_predator := false
+		for id in b.animals:
+			if Animals.info(id).role == "predateur":
+				has_predator = true
+		var total := 0.0
+		var per := {}
+		for id in b.animals:
+			if per.has(id):
+				continue
+			var info := Animals.info(id)
+			var f: Array[float] = [space_f, food_f]
+			if b.habitat == info.habitat:
+				f.append(1.0)
+			else:
+				f.append(0.4)
+				problems.append("%s : il faut un sol %s" % [info.name, Animals.HABITATS[info.habitat].label.to_lower()])
+			for k in info.needs:
+				var v := 0.0
+				if k == "plantes":
+					v = minf(1.0, float(env.plantes) / float(info.needs[k]))
+				else:
+					v = 1.0 if env.get(k, false) else 0.0
+				f.append(v)
+				if v < 1.0:
+					problems.append("%s : il manque %s" % [info.name, BuildingData.NEEDS[k].label.to_lower()])
+			var count := b.animal_count(id)
+			var group: int = info.group
+			if count < group:
+				f.append(float(count) / group)
+				problems.append("%s : vit en groupe (au moins %d)" % [info.name, group])
+			var scared: bool = has_predator and info.role == "proie"
+			if scared:
+				problems.append("%s : terrorisé par un prédateur !" % info.name)
+			var w := 0.0
+			for x in f:
+				w += x
+			w = 100.0 * w / f.size()
+			if scared:
+				w = minf(w, 20.0)
+			per[id] = w
+			total += w * count
+		b.species_welfare = per
+		b.problems = problems
+		var target := total / b.animals.size()
+		b.welfare = target if dt == 0.0 else move_toward(b.welfare, target, 4.0 * dt)
 
 
-## Besoins remplis d'un enclos : clé -> 0..1
+## Ce que l'environnement de l'enclos offre : {plantes: nombre, eau, rochers, calme}
 func zoo_needs(b: Building) -> Dictionary:
-	var out := {}
 	var plants := 0
 	var water := false
 	var rocks := false
@@ -830,7 +944,6 @@ func zoo_needs(b: Building) -> Dictionary:
 				rocks = true
 		if d <= NOISE_RADIUS and other.data.category == BuildingData.Category.THRILL:
 			noisy = true
-	# Eau et rochers naturels de la carte
 	if not (water and rocks):
 		for x in range(o.x - ZOO_RADIUS, o.x + f.x + ZOO_RADIUS):
 			for y in range(o.y - ZOO_RADIUS, o.y + f.y + ZOO_RADIUS):
@@ -839,14 +952,12 @@ func zoo_needs(b: Building) -> Dictionary:
 					water = true
 				elif t == T_ROCK:
 					rocks = true
-	for k in b.data.needs:
-		match k:
-			"plantes": out[k] = minf(1.0, plants / float(b.data.needs[k]))
-			"eau": out[k] = 1.0 if water else 0.0
-			"rochers": out[k] = 1.0 if rocks else 0.0
-			"calme": out[k] = 0.0 if noisy else 1.0
-			"nourriture": out[k] = clampf(b.fed / 40.0, 0.0, 1.0)
-	return out
+	# Le sol de l'enclos apporte aussi des choses (bassin, rochers, arbre)
+	var gives: Dictionary = Animals.HABITATS.get(b.habitat, {}).get("gives", {})
+	plants += int(gives.get("plantes", 0))
+	water = water or gives.has("eau")
+	rocks = rocks or gives.has("rochers")
+	return {"plantes": plants, "eau": water, "rochers": rocks, "calme": not noisy}
 
 
 ## Distance (en cases, Tchebychev) entre deux rectangles d'emprise

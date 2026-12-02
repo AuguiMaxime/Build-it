@@ -28,6 +28,7 @@ const EXPENSE_LABELS := {
 	"reparations": "Réparations",
 	"ameliorations": "Améliorations",
 	"terrain": "Terrains",
+	"animaux": "Animaux et nourriture",
 }
 ## Plaintes des visiteurs (clé -> libellé)
 const COMPLAINT_LABELS := {

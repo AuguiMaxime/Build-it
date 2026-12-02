@@ -2564,7 +2564,10 @@ static func _rocks() -> float:
 
 static func _enclosure() -> float:
 	var W := _d.footprint(_rot)
-	var hab := _d.habitat
+	var b := _ci as Building
+	var habitat: String = b.habitat if b else "prairie"
+	var animals: Array = b.animals if b else []
+	var hab: Color = Animals.HABITATS.get(habitat, Animals.HABITATS.prairie).color
 	# Sol de l'habitat avec quelques touffes
 	poly([p(0, 0), p(W.x, 0), p(W.x, W.y), p(0, W.y)], hab)
 	var rng := RandomNumberGenerator.new()
@@ -2573,55 +2576,63 @@ static func _enclosure() -> float:
 		var q := lp(rng.randf_range(0.2, _w - 0.2), rng.randf_range(0.2, _dp - 0.2), 0)
 		line(q, q + Vector2(rng.randf_range(-1.5, 1.5), -3), hab.darkened(0.2), 1.0)
 	_zoo_fence(false)
-	var sp := _d.species
-	var has_pool := sp in [&"penguin", &"polar", &"hippo", &"flamingo", &"elephant"]
-	var pool := Vector2(_w * 0.32, _dp * 0.35)
-	var pr := minf(_w, _dp) * (0.3 if sp != &"hippo" else 0.36)
+	var has_pool := habitat in ["banquise", "marais"]
+	var pool := Vector2(_w * 0.32, _dp * 0.38)
+	var pr := minf(_w, _dp) * 0.3
 	if has_pool:
-		var water_col := Color("74b9ff") if sp in [&"penguin", &"polar"] else Color("4b9fd5")
-		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr, 0), c(Color("dfe6e9") if sp in [&"penguin", &"polar"] else Color("b8a37a")))
-		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr * 0.85, 0.5), c(water_col))
+		var icy := habitat == "banquise"
+		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr, 0), c(Color("dfe6e9") if icy else Color("8a7a56")))
+		_ci.draw_colored_polygon(ellipse(pool.x, pool.y, pr * 0.85, 0.5), c(Color("74b9ff") if icy else Color("5d8a6e")))
 		var sh := sin(_t * 1.5) * 0.08
 		line(lp(pool.x - pr * 0.4 + sh, pool.y, 0.6), lp(pool.x + pr * 0.1 + sh, pool.y, 0.6), Color(1, 1, 1, 0.5), 1.2)
-	if sp in [&"goat", &"lion", &"polar"]:
-		# Rochers d'escalade
+		if not icy:
+			for k in 3:
+				var rq := lp(pool.x + pr * (0.6 - k * 0.5), pool.y - pr * 0.7, 0)
+				line(rq, rq + Vector2(-1, -9), Color("6b8e23"), 1.4)
+	if habitat in ["rocheux", "banquise"]:
 		var ra := _w * 0.72
 		var rb := _dp * 0.3
-		var rcol := Color("dfe6e9") if sp == &"polar" else Color("a39e93")
+		var rcol := Color("f1f2f6") if habitat == "banquise" else Color("a39e93")
 		pyramid(ra - 0.35, rb - 0.3, ra + 0.35, rb + 0.3, 0, 14, rcol)
 		pyramid(ra - 0.7, rb + 0.1, ra - 0.15, rb + 0.5, 0, 8, rcol.darkened(0.1))
-	if sp in [&"giraffe", &"zebra", &"elephant"]:
-		# Un arbre dans l'enclos
+	if habitat in ["savane", "prairie"]:
 		var tq := lp(_w * 0.8, _dp * 0.25, 0)
 		line(tq, tq + Vector2(0, -22), Color("6d4c41"), 3.0)
-		sell(tq + Vector2(0, -26), 14, 6, Color("6ab04c"))
-		sell(tq + Vector2(-3, -29), 9, 4, Color("7bc75a"))
+		if habitat == "savane":
+			sell(tq + Vector2(0, -24), 15, 4, Color("7a9a3a"))
+			sell(tq + Vector2(-3, -27), 10, 3, Color("8bb04a"))
+		else:
+			_ci.draw_circle(tq + Vector2(0, -26), 9, c(Color("4caf50")))
+			_ci.draw_circle(tq + Vector2(-4, -29), 6, c(Color("66bb6a")))
 	# Abri au fond
 	var sa := 0.2
 	var sb := 0.15
 	box(sa, sb, sa + 0.7, sb + 0.55, 0, 10, Color("a1784c"))
 	gable(sa - 0.05, sb - 0.05, sa + 0.75, sb + 0.6, 10, 16, Color("6d4c41"))
-	# Animaux, triés de l'arrière vers l'avant
-	var n := clampi(int(_w * _dp / 3.0) + 1, 2, 5)
-	var animals := []
-	for i in n:
+	# Animaux (8 au plus à l'écran), triés de l'arrière vers l'avant
+	var shown := []
+	for i in mini(animals.size(), 8):
+		var sp: StringName = animals[i]
 		var seed_a := float(i) * 2.17 + float(_seed() % 7)
 		var speed := 0.15 + 0.05 * (i % 3)
 		var phase := _t * speed + seed_a
-		var ca := _w * (0.35 + 0.4 * fposmod(seed_a * 0.37, 1.0))
-		var cb := _dp * (0.45 + 0.35 * fposmod(seed_a * 0.61, 1.0))
+		var ca := _w * (0.3 + 0.45 * fposmod(seed_a * 0.37, 1.0))
+		var cb := _dp * (0.4 + 0.4 * fposmod(seed_a * 0.61, 1.0))
 		var a := clampf(ca + cos(phase) * _w * 0.18, 0.35, _w - 0.35)
-		var b := clampf(cb + sin(phase * 0.8) * _dp * 0.15, 0.4, _dp - 0.3)
-		var in_water := has_pool and Vector2(a, b).distance_to(pool) < pr * 0.8
-		var pos := lp(a, b, 0)
-		var facing := -1.0 if (lp(a + cos(phase + 0.1) * 0.1, b, 0) - pos).x < 0 else 1.0
-		animals.append([pos, facing, in_water, i])
-	animals.sort_custom(func(x, y): return x[0].y < y[0].y)
-	for an in animals:
-		_animal(an[0], sp, an[1], an[2], an[3])
+		var bb := clampf(cb + sin(phase * 0.8) * _dp * 0.15, 0.45, _dp - 0.3)
+		var in_water := has_pool and Vector2(a, bb).distance_to(pool) < pr * 0.8
+		var pos := lp(a, bb, 0)
+		var facing := -1.0 if (lp(a + cos(phase + 0.1) * 0.1, bb, 0) - pos).x < 0 else 1.0
+		shown.append([pos, facing, in_water, i, sp])
+	shown.sort_custom(func(x, y): return x[0].y < y[0].y)
+	for an in shown:
+		_animal(an[0], an[4], an[1], an[2], an[3])
 	_zoo_fence(true)
 	sign_board(lp(_w * 0.5, _dp + 0.05, 12), 14)
-	return 34.0 if sp != &"giraffe" else 46.0
+	var tall := false
+	for sp in animals:
+		tall = tall or sp == &"giraffe"
+	return 46.0 if tall else 34.0
 
 
 ## Clôture en bois : bords arrière (front = false) ou avant (front = true)
@@ -2643,8 +2654,9 @@ static func _zoo_fence(front: bool) -> void:
 
 
 static func _animal(at: Vector2, sp: StringName, f: float, in_water: bool, i: int) -> void:
-	var col := _d.color
-	var acc := _d.accent
+	var info := Animals.info(sp)
+	var col: Color = info.get("color", Color.WHITE)
+	var acc: Color = info.get("accent", Color.BLACK)
 	var bob := sin(_t * 3.0 + i) * 0.6
 	_ci.draw_set_transform(at, 0.0, Vector2(f, 1.0))
 	var o := Vector2.ZERO

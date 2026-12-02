@@ -23,10 +23,16 @@ var level: int = 1 ## améliorations : +35 % capacité, +30 % attrait par niveau
 ## Orientation : 0 = façade vers +v (avant-gauche), 1 = +u (avant-droite), 2 = -v, 3 = -u
 var rot: int = 0
 var broken := false
-## Zoo : bien-être (0..100), nourriture (0..100) et besoins remplis (clé -> 0..1)
+## Zoo : animaux (ids d'espèces), sol de l'enclos, bien-être (0..100),
+## nourriture (0..100), besoins remplis (clé -> 0..1) et problèmes à afficher
+var animals: Array[StringName] = []
+var habitat: String = "prairie"
 var welfare: float = 80.0
 var fed: float = 100.0
 var needs_met: Dictionary = {}
+var problems: PackedStringArray = []
+## Bien-être par espèce (id -> 0..100)
+var species_welfare: Dictionary = {}
 var keeper_assigned := false
 ## Élément naturel de la carte (arbre de forêt...) : rien à rembourser
 var natural := false
@@ -103,8 +109,44 @@ func change_price(delta_price: int) -> void:
 func appeal() -> float:
 	var a := data.appeal * (1.0 + 0.3 * (level - 1))
 	if data.is_enclosure():
+		a = animals_appeal() * (1.0 + 0.15 * (level - 1))
 		a *= (0.3 + 0.7 * welfare / 100.0) * float(GameState.mod("appeal_zoo", 1.0))
 	return a
+
+
+## Attrait brut des animaux : le premier de chaque espèce compte plein, les suivants 60 %
+func animals_appeal() -> float:
+	var seen := {}
+	var a := 0.0
+	for id in animals:
+		var info := Animals.info(id)
+		a += info.appeal * (0.6 if seen.has(id) else 1.0)
+		seen[id] = true
+	return a
+
+
+func animal_count(id: StringName) -> int:
+	return animals.count(id)
+
+
+## Cases demandées par les animaux / cases de l'enclos
+func space_used() -> int:
+	var n := 0
+	for id in animals:
+		n += int(Animals.info(id).space)
+	return n
+
+
+func space_total() -> int:
+	return data.size.x * data.size.y
+
+
+## Nourriture des animaux par jour
+func food_cost() -> int:
+	var n := 0
+	for id in animals:
+		n += int(Animals.info(id).food)
+	return n
 
 
 func capacity() -> int:
@@ -122,6 +164,11 @@ func upkeep() -> int:
 	if natural:
 		return 0
 	return int(data.upkeep * (1.0 + 0.4 * (level - 1)) * float(GameState.mod("upkeep", 1.0)))
+
+
+## Coût quotidien total (entretien + nourriture des animaux)
+func daily_cost() -> int:
+	return upkeep() + (food_cost() if data.is_enclosure() else 0)
 
 
 func can_upgrade() -> bool:
@@ -143,6 +190,8 @@ func total_invested() -> int:
 	if natural:
 		return 0
 	var t := data.cost
+	for id in animals:
+		t += int(Animals.info(id).price)
 	for l in range(1, level):
 		t += int(round(data.cost * (0.6 + 0.3 * (l - 1)) / 10.0)) * 10
 	return t
@@ -166,6 +215,8 @@ func repair() -> void:
 
 
 func is_open() -> bool:
+	if data.is_enclosure() and animals.is_empty():
+		return false
 	return not broken and data.is_usable()
 
 
@@ -346,7 +397,7 @@ func _draw() -> void:
 		draw_rect(pill, Color(0.1, 0.12, 0.2, 0.75) if not full else Color(0.75, 0.2, 0.2, 0.85))
 		draw_string(UiTheme.icon_font(), pill.position + Vector2(3, 12), UiTheme.I_PEOPLE, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.9))
 		draw_string(font, pill.position + Vector2(16, 11.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
-	if data.is_enclosure() and welfare < 50.0:
+	if data.is_enclosure() and not animals.is_empty() and welfare < 50.0:
 		_draw_centered(UiTheme.icon_font(), UiTheme.I_SAD, center + Vector2(0, 6), 16, Color("fab1a0"))
 	if can_break() and condition < BREAKDOWN_THRESHOLD:
 		_draw_centered(UiTheme.icon_font(), UiTheme.I_WARNING, center + Vector2(0, 6), 14, Color("fab1a0"))

@@ -94,7 +94,7 @@ func _find_feeding() -> void:
 	var best: Building = null
 	var best_fed := FEED_BELOW
 	for b in world.buildings:
-		if not b.data.is_enclosure() or b.keeper_assigned or not b.data.needs.has("nourriture"):
+		if not b.data.is_enclosure() or b.keeper_assigned or b.animals.is_empty():
 			continue
 		if b.fed < best_fed:
 			var acc := world.access_cells(b)

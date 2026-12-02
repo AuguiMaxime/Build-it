@@ -161,14 +161,9 @@ static func compute(world: IsoWorld) -> Dictionary:
 	if values.shops < OK and GameState.visitors_in_park > 20:
 		advice.append({"gauge": "shops", "text": "Ouvrez des boutiques (ballons, souvenirs) : de l'argent en plus."})
 	for b in world.buildings:
-		if b.data.is_enclosure() and b.welfare < 65.0:
-			var missing: PackedStringArray = []
-			for k in b.data.needs:
-				if b.needs_met.get(k, 1.0) < 0.99:
-					missing.append(BuildingData.NEEDS[k].label.to_lower())
-			if not missing.is_empty():
-				advice.append({"gauge": "happy", "text": "%s : il manque %s." % [b.data.display_name, ", ".join(missing)]})
-				break
+		if b.data.is_enclosure() and b.welfare < 65.0 and not b.problems.is_empty():
+			advice.append({"gauge": "happy", "text": "Zoo — %s." % b.problems[0]})
+			break
 	if advice.is_empty():
 		advice.append({"gauge": "happy", "text": "Votre parc est stable et tourne tout seul ! Pour grandir : achetez du terrain et construisez des attractions plus grandes."})
 	# Les jauges les plus basses d'abord

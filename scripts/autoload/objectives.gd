@@ -134,7 +134,7 @@ func goal_value(g: Dictionary) -> float:
 		"profit": return GameState.net_yesterday()
 		"rides": return _count_kind(BuildingData.Kind.RIDE) - world.enclosure_count()
 		"distinct_rides": return _distinct_rides()
-		"animals": return world.enclosure_count()
+		"animals": return world.animal_count()
 		"welfare": return world.average_welfare() if world.enclosure_count() > 0 else 0.0
 		"reviews": return GameState.review_score() if GameState.review_count >= 20 else 0.0
 		"land": return world.owned_chunks.size()

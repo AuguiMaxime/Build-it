@@ -6,6 +6,15 @@ extends RefCounted
 ## Les tests utilisent un autre fichier pour ne jamais toucher à la vraie partie.
 static var PATH := "user://save.json"
 static var MISSION_PATH := "user://mission.json"
+
+## Enclos de la version précédente (une espèce par enclos) -> [enclos, espèce]
+const LEGACY_PENS := {
+	"zoo_rabbits": [&"zoo_pen_2", &"rabbit"], "zoo_goats": [&"zoo_pen_2", &"goat"],
+	"zoo_flamingos": [&"zoo_pen_3", &"flamingo"], "zoo_penguins": [&"zoo_pen_3", &"penguin"],
+	"zoo_zebras": [&"zoo_pen_3", &"zebra"], "zoo_giraffes": [&"zoo_pen_4", &"giraffe"],
+	"zoo_lions": [&"zoo_pen_4", &"lion"], "zoo_polar": [&"zoo_pen_4", &"polar"],
+	"zoo_elephants": [&"zoo_pen_4", &"elephant"], "zoo_hippos": [&"zoo_pen_4", &"hippo"],
+}
 const VERSION := 3
 ## Les sauvegardes v1/v2 venaient d'une carte 40x40 (entrée en 20,39) :
 ## on décale tout pour l'aligner sur l'entrée de la nouvelle carte.
@@ -68,6 +77,8 @@ static func save(world: IsoWorld) -> bool:
 			"natural": b.natural,
 			"fed": b.fed,
 			"welfare": b.welfare,
+			"animals": b.animals.map(func(a): return String(a)),
+			"habitat": b.habitat,
 		})
 	var data := {
 		"version": VERSION,
@@ -133,6 +144,13 @@ static func load_into(world: IsoWorld) -> bool:
 		world.restore_path(c)
 	for bd in data.get("buildings", []):
 		var def := Catalog.get_by_id(StringName(bd.get("id", "")))
+		# Anciens enclos à espèce unique -> enclos générique + 2 animaux
+		var legacy_animals: Array = []
+		if def == null and LEGACY_PENS.has(String(bd.get("id", ""))):
+			var lp: Array = LEGACY_PENS[String(bd.id)]
+			def = Catalog.get_by_id(lp[0])
+			legacy_animals = [lp[1], lp[1]]
+			bd["habitat"] = Animals.info(lp[1]).habitat
 		if def == null:
 			continue # bâtiment retiré du catalogue depuis
 		var origin := Vector2i(int(bd["x"]), int(bd["y"])) + shift
@@ -150,6 +168,9 @@ static func load_into(world: IsoWorld) -> bool:
 		if b:
 			b.fed = float(bd.get("fed", 100.0))
 			b.welfare = float(bd.get("welfare", 80.0))
+			b.habitat = String(bd.get("habitat", b.habitat))
+			for a in bd.get("animals", legacy_animals):
+				b.animals.append(StringName(a))
 			b.level = clampi(int(bd.get("level", 1)), 1, Building.MAX_LEVEL)
 			# Depuis la v0.4 les attractions sont gratuites
 			b.ticket_price = 0 if def.is_ride() else int(bd.get("price", def.ticket_price))

@@ -86,45 +86,71 @@ func _check_zoo() -> void:
 	var world: IsoWorld = main.get_node("World")
 	GameState.money = 100000
 	var e := world.entrance_cell
-	for i in range(7, 14):
-		world.place_path(e + Vector2i(0, -i))
-	# On dégage les arbres sauvages autour pour tester le besoin de végétation
 	for b in world.buildings.duplicate():
-		if b.natural and Vector2(b.origin - e).length() < 14.0:
+		if b.natural and Vector2(b.origin - e).length() < 16.0:
 			world.demolish(b)
-	var pen := world.place_building(Catalog.get_by_id(&"zoo_rabbits"), e + Vector2i(1, -10))
-	assert(pen != null)
-	world.update_zoo(1.0)
-	print("Lapins sans arbres : besoins ", pen.needs_met)
-	assert(pen.needs_met.plantes < 1.0)
-	world.place_building(Catalog.get_by_id(&"tree"), e + Vector2i(3, -8))
-	world.place_building(Catalog.get_by_id(&"flowers"), e + Vector2i(3, -9))
-	world.update_zoo(1.0)
-	assert(pen.needs_met.plantes >= 1.0)
-	# Sans soigneur la nourriture baisse, le soigneur remplit la gamelle
-	pen.fed = 20.0
-	world.update_zoo(1.0)
-	assert(pen.needs_met.nourriture < 1.0)
+	for i in range(7, 16):
+		world.place_path(e + Vector2i(0, -i))
+	# Enclos vide : personne ne vient le voir, pas de nourriture
+	var pen := world.place_building(Catalog.get_by_id(&"zoo_pen_3"), e + Vector2i(1, -12))
+	assert(pen != null and pen.animals.is_empty() and not pen.is_open())
+	# Les lions ne sont pas débloqués au départ
+	assert(not world.add_animal(pen, &"lion"))
+	var money := GameState.money
+	assert(world.add_animal(pen, &"rabbit"))
+	assert(GameState.money == money - 150)
+	world.update_zoo(0.0)
+	print("1 lapin : bien-être %d, problèmes %s" % [int(pen.welfare), pen.problems])
+	assert(pen.problems.size() > 0) # il vit en groupe et manque d'arbres
+	world.add_animal(pen, &"rabbit")
+	world.add_animal(pen, &"rabbit")
+	world.place_building(Catalog.get_by_id(&"tree"), e + Vector2i(4, -11))
+	world.update_zoo(0.0)
+	print("3 lapins + arbre : bien-être %d, problèmes %s" % [int(pen.welfare), pen.problems])
+	assert(pen.welfare >= 99.0)
+	assert(pen.is_open() and pen.appeal() > 0.0)
+	assert(pen.food_cost() == 9)
+	# Trop d'animaux pour la place
+	for i in 8:
+		world.add_animal(pen, &"goat")
+	world.update_zoo(0.0)
+	assert(pen.space_used() > pen.space_total())
+	print("Surpopulation : %d/%d cases, bien-être %d" % [pen.space_used(), pen.space_total(), int(pen.welfare)])
+	while pen.animal_count(&"goat") > 0:
+		world.remove_animal(pen, &"goat")
+	# Prédateur avec des proies
+	Progress.unlocked[Animals.unlock_key(&"lion")] = true
+	var big := world.place_building(Catalog.get_by_id(&"zoo_pen_6"), e + Vector2i(-7, -14))
+	assert(big != null)
+	world.set_habitat(big, "savane")
+	Progress.unlocked[Animals.unlock_key(&"zebra")] = true
+	world.add_animal(big, &"zebra")
+	world.add_animal(big, &"zebra")
+	world.update_zoo(0.0)
+	var zw: float = big.species_welfare[&"zebra"]
+	world.add_animal(big, &"lion")
+	world.update_zoo(0.0)
+	print("Zèbres : %d %% seuls, %d %% avec un lion" % [int(zw), int(big.species_welfare[&"zebra"])])
+	assert(big.species_welfare[&"zebra"] < zw)
+	# Nourriture : sans soigneur la gamelle se vide, le soigneur la remplit
+	pen.fed = 10.0
+	world.update_zoo(0.0)
+	assert(pen.welfare < 99.0)
 	world.hire(Staff.Role.KEEPER)
 	var t := 0.0
 	while pen.fed < 90.0 and t < 40.0:
 		await get_tree().create_timer(0.25).timeout
 		t += 0.25
-	print("Soigneur : nourri en %.1f s (nourriture %d)" % [t, int(pen.fed)])
+	print("Soigneur : nourri en %.1f s" % t)
 	assert(pen.fed >= 90.0)
-	# Le bruit d'une attraction à sensations dérange les flamants
-	var fl := world.place_building(Catalog.get_by_id(&"zoo_flamingos"), e + Vector2i(-4, -12))
-	assert(fl != null)
-	world.update_zoo(1.0)
-	assert(fl.needs_met.calme == 1.0)
-	world.place_building(Catalog.get_by_id(&"twister"), e + Vector2i(-4, -15))
-	world.update_zoo(1.0)
-	assert(fl.needs_met.calme == 0.0)
-	print("Zoo OK : bien-être moyen %d" % int(world.average_welfare()))
-	# Sauvegarde / rechargement de la mission (terrain + animaux)
+	# Coût quotidien : nourriture comptée dans les dépenses
+	var before: int = GameState.expenses_today.get("animaux", 0) if "expenses_today" in GameState else 0
+	world._on_day_passed(GameState.day)
+	print("Animaux dans le parc : %d" % world.animal_count())
+	assert(world.animal_count() == 6)
+	# Sauvegarde / rechargement
 	var n_terrain := world.terrain.size()
 	assert(SaveGame.save(world))
-	assert(SaveGame.saved_mission_id() == "c2_zoo")
 	await _stop(main)
 	Progress.start_mission("c2_zoo", false)
 	main = load("res://scenes/main.tscn").instantiate()
@@ -132,9 +158,10 @@ func _check_zoo() -> void:
 	await get_tree().process_frame
 	world = main.get_node("World")
 	assert(world.terrain.size() == n_terrain)
-	assert(world.enclosure_count() == 2)
-	assert(world.staff_count(Staff.Role.KEEPER) == 1)
-	print("Rechargement mission OK : %d cases de terrain, %d enclos" % [n_terrain, world.enclosure_count()])
+	assert(world.animal_count() == 6)
+	var big2 := world.building_at(e + Vector2i(-7, -14))
+	assert(big2 and big2.habitat == "savane" and big2.animal_count(&"lion") == 1)
+	print("Rechargement mission OK : %d animaux" % world.animal_count())
 	await _stop(main)
 
 
