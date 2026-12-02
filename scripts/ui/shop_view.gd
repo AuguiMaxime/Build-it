@@ -50,14 +50,9 @@ func _init(columns := 3, with_close := true) -> void:
 
 	add_child(UiTheme.label("Gagnez des tickets d'or en jouant : 1 par jour, 2 par objectif, et beaucoup en réussissant les missions.", 15, UiTheme.MUTED))
 
-	var tabs_scroll := ScrollContainer.new()
-	tabs_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	tabs_scroll.custom_minimum_size.y = 52
-	add_child(tabs_scroll)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
-	tabs_scroll.add_child(tabs)
+	add_child(ScrollStrip.new(tabs, 52, false))
 	for cat in ORDER:
 		var c: BuildingData.Category = cat
 		var info: Dictionary = BuildingData.CATEGORY_INFO[c]

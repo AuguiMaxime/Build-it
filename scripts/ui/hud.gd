@@ -46,6 +46,7 @@ var _mission_box: VBoxContainer
 # Bas
 var _bottom: PanelContainer
 var _cards_scroll: ScrollContainer
+var _cards_strip: ScrollStrip
 var _tab_buttons: Dictionary = {} ## Category -> Button
 var _tool_buttons: Dictionary = {} ## "path"/"bulldoze" -> Button
 var _cards: Dictionary = {} ## BuildingData -> {button, price, lock}
@@ -356,14 +357,10 @@ func _build_bottom() -> void:
 	_bottom.add_child(col)
 
 	# Ligne 1 : outils + onglets
-	var tabs_scroll := ScrollContainer.new()
-	tabs_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	tabs_scroll.custom_minimum_size.y = 58
-	col.add_child(tabs_scroll)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
-	tabs_scroll.add_child(tabs)
+	var tabs_strip := ScrollStrip.new(tabs, 58, false)
+	col.add_child(tabs_strip)
 
 	var path_btn := _tab_button(tabs, UiTheme.I_PATH, "Chemin", Color("d6c4a0"))
 	path_btn.pressed.connect(func() -> void: _toggle_tool("path"))
@@ -384,13 +381,11 @@ func _build_bottom() -> void:
 		_tab_buttons[c] = b
 
 	# Ligne 2 : cartes des bâtiments
-	_cards_scroll = ScrollContainer.new()
-	_cards_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_cards_scroll.custom_minimum_size.y = 128
-	col.add_child(_cards_scroll)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	_cards_scroll.add_child(row)
+	_cards_strip = ScrollStrip.new(row, 128, true)
+	_cards_scroll = _cards_strip.scroll
+	col.add_child(_cards_strip)
 	for d in Catalog.all():
 		_cards[d] = _make_card(row, d)
 	for id in Animals.ORDER:
@@ -1046,20 +1041,20 @@ func _show_dash_page(page: String) -> void:
 
 func _select_category(cat: BuildingData.Category, from_user := false) -> void:
 	# Retoucher l'onglet actif replie/déplie les cartes
-	if from_user and cat == _category and _cards_scroll.visible:
-		_cards_scroll.visible = false
+	if from_user and cat == _category and _cards_strip.visible:
+		_cards_strip.visible = false
 	else:
-		_cards_scroll.visible = true
+		_cards_strip.visible = true
 	_category = cat
 	for k in _tab_buttons:
-		_tab_buttons[k].button_pressed = k == cat and _cards_scroll.visible
+		_tab_buttons[k].button_pressed = k == cat and _cards_strip.visible
 	for d: BuildingData in _cards:
 		_cards[d].button.visible = d.category == cat
 	for id in _animal_cards:
 		_animal_cards[id].button.visible = cat == BuildingData.Category.ZOO
 	if cat != BuildingData.Category.ZOO:
 		_set_pending_animal(&"")
-	_cards_scroll.scroll_horizontal = 0
+	_cards_strip.reset()
 	_update_cards()
 
 
