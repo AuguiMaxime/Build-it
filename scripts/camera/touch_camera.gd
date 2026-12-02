@@ -34,6 +34,11 @@ var _pinch_mid := Vector2.ZERO
 var _bounds := Rect2()
 var _velocity := Vector2.ZERO
 var _last_drag_time := 0
+## Double tap : zoom avant animé vers le point touché (ou retour si déjà très zoomé)
+const DOUBLE_TAP_MS := 300
+var _last_tap_time := -1000
+var _last_tap_pos := Vector2.ZERO
+var _zoom_tween: Tween
 
 
 func set_bounds(r: Rect2) -> void:
@@ -112,6 +117,13 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 				grab_released.emit()
 			elif not _was_multi and _drag_dist < TAP_THRESHOLD:
 				tapped.emit(screen_to_world(e.position))
+				var now := Time.get_ticks_msec()
+				if not paint_mode and now - _last_tap_time < DOUBLE_TAP_MS and e.position.distance_to(_last_tap_pos) < 40.0:
+					_double_tap_zoom(e.position)
+					_last_tap_time = -1000
+				else:
+					_last_tap_time = now
+					_last_tap_pos = e.position
 			# Pas d'inertie si le doigt s'est arrêté avant de se lever
 			if Time.get_ticks_msec() - _last_drag_time > 80:
 				_velocity = Vector2.ZERO
@@ -154,6 +166,15 @@ func _start_pinch() -> void:
 	var pts := _touches.values()
 	_pinch_dist = pts[0].distance_to(pts[1])
 	_pinch_mid = (pts[0] + pts[1]) * 0.5
+
+
+func _double_tap_zoom(screen_pos: Vector2) -> void:
+	var target := 1.2 if zoom.x >= 2.0 else minf(zoom.x * 1.8, MAX_ZOOM)
+	if _zoom_tween:
+		_zoom_tween.kill()
+	_zoom_tween = create_tween()
+	_zoom_tween.tween_method(func(z: float) -> void: _zoom_at(z / zoom.x, screen_pos), zoom.x, target, 0.28) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func _zoom_at(factor: float, screen_pos: Vector2) -> void:

@@ -222,6 +222,12 @@ func _build_ui() -> void:
 	_build_shop()
 	_build_mission_overlay()
 	_build_toast()
+	# Apparitions en douceur (style appli mobile)
+	UiJuice.animate_on_show(_dialog, "fade")
+	UiJuice.animate_on_show(_shop, "fade")
+	UiJuice.animate_on_show(_mission_overlay, "fade")
+	for p in _panels:
+		UiJuice.animate_on_show(p, "right" if p == _info else "fade")
 	_build_review_popup()
 
 

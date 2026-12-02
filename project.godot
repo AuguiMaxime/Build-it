@@ -21,6 +21,7 @@ config/icon="res://assets/icons/icon_192.png"
 GameState="*res://scripts/autoload/game_state.gd"
 Objectives="*res://scripts/autoload/objectives.gd"
 Progress="*res://scripts/autoload/progress.gd"
+UiJuice="*res://scripts/autoload/ui_juice.gd"
 
 [display]
 
