@@ -48,6 +48,8 @@ var _bottom: PanelContainer
 var _cards_scroll: ScrollContainer
 var _cards_strip: ScrollStrip
 var _tab_buttons: Dictionary = {} ## Category -> Button
+## Boutons repérables par le tutoriel (nom -> Control)
+var targets: Dictionary = {}
 var _tool_buttons: Dictionary = {} ## "path"/"bulldoze" -> Button
 var _cards: Dictionary = {} ## BuildingData -> {button, price, lock}
 var _animal_cards: Dictionary = {} ## id d'espèce -> {button, price, lock}
@@ -299,14 +301,17 @@ func _build_top() -> void:
 	((shop_btn.get_child(0) as HBoxContainer).get_child(0) as Label).add_theme_color_override("font_color", UiTheme.ACCENT)
 	shop_btn.pressed.connect(func() -> void: open_shop())
 	_top_right.add_child(shop_btn)
+	targets["shop"] = shop_btn
 	var stats_btn := UiTheme.icon_button(UiTheme.I_STATS, "Stats", 24)
 	stats_btn.add_theme_stylebox_override("normal", UiTheme.box(UiTheme.ACCENT, 12, UiTheme.ACCENT_DARK, 2))
 	stats_btn.pressed.connect(func() -> void: _toggle_panel(_dash))
 	_set_button_content_color(stats_btn, UiTheme.BG)
 	_top_right.add_child(stats_btn)
+	targets["stats"] = stats_btn
 	var staff_btn := UiTheme.icon_button(UiTheme.I_STAFF, "", 24)
 	staff_btn.pressed.connect(func() -> void: _toggle_panel(_staff_panel))
 	_top_right.add_child(staff_btn)
+	targets["staff"] = staff_btn
 	var menu_btn := UiTheme.icon_button(UiTheme.I_MENU, "", 24)
 	menu_btn.pressed.connect(func() -> void: _toggle_panel(_menu))
 	_top_right.add_child(menu_btn)
@@ -369,6 +374,7 @@ func _build_bottom() -> void:
 	col.add_child(tabs_strip)
 
 	var path_btn := _tab_button(tabs, UiTheme.I_PATH, "Chemin", Color("d6c4a0"))
+	targets["path"] = path_btn
 	path_btn.pressed.connect(func() -> void: _toggle_tool("path"))
 	_tool_buttons["path"] = path_btn
 	var bull_btn := _tab_button(tabs, UiTheme.I_BULLDOZER, "Détruire", UiTheme.BAD)
@@ -745,6 +751,8 @@ func _build_menu() -> void:
 	var home := UiTheme.icon_button(UiTheme.I_HOME, "Menu principal", 20)
 	home.pressed.connect(func() -> void: menu_requested.emit())
 	box.add_child(home)
+	box.add_child(HSeparator.new())
+	box.add_child(SettingsView.new())
 	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "Fermer", 20)
 	close.pressed.connect(func() -> void: _open_panel(null))
 	box.add_child(close)
@@ -1954,3 +1962,29 @@ func _small_button(text: String, tip: String) -> Button:
 	bt.custom_minimum_size = Vector2(36, 32)
 	bt.add_theme_font_size_override("font_size", 18)
 	return bt
+
+
+## Bandeau « Succès débloqué » qui descend du haut de l'écran
+func show_achievement(a: Dictionary) -> void:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", UiTheme.box(Color("2d2a12"), 18, UiTheme.ACCENT, 3, 12))
+	_root.add_child(p)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	p.add_child(_margin(row, 10))
+	row.add_child(UiTheme.icon("", 44, UiTheme.ACCENT))
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 0)
+	row.add_child(col)
+	col.add_child(UiTheme.label("SUCCÈS DÉBLOQUÉ", 13, UiTheme.ACCENT, true))
+	col.add_child(UiTheme.label(a.name, 22, UiTheme.TEXT, true))
+	col.add_child(UiTheme.label("%s · +%d tickets d'or" % [a.desc, int(a.tokens)], 14, UiTheme.MUTED))
+	p.reset_size()
+	var x := (_root.size.x - p.size.x) * 0.5
+	p.position = Vector2(x, -p.size.y - 10)
+	var tw := p.create_tween()
+	tw.tween_property(p, "position:y", 70.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(3.2)
+	tw.tween_property(p, "position:y", -p.size.y - 10, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.tween_callback(p.queue_free)

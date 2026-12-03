@@ -173,11 +173,11 @@ func _check_win_and_loss() -> void:
 	Objectives.mission_won.connect(func(s: int) -> void: won[0] = s)
 	GameState.money = 50000
 	var e := world.entrance_cell
-	for i in range(7, 14):
+	for i in range(7, 16):
 		world.place_path(e + Vector2i(0, -i))
-	for k in 3:
+	for k in 4:
 		world.place_building(Catalog.get_by_id(&"carousel"), e + Vector2i(1, -7 - k * 2))
-	GameState.visitors_in_park = 30
+	GameState.visitors_in_park = 45
 	await get_tree().create_timer(0.8).timeout
 	print("Victoire : %d étoile(s), tickets %d, pizzeria débloquée : %s" % [won[0], Progress.tokens, Progress.is_unlocked(Catalog.get_by_id(&"pizza"))])
 	assert(won[0] == 3)

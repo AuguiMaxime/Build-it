@@ -16,6 +16,7 @@ func _ready() -> void:
 	SaveGame.MISSION_PATH = "user://store_shots_save_mission.json"
 	Progress.PATH = "user://store_shots_save_profile.json"
 	Progress.load_profile()
+	Progress.settings["tutorial_done"] = true
 	Progress.start_sandbox(false)
 	for d in Catalog.all():
 		Progress.unlocked[d.id] = true

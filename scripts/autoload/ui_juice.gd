@@ -42,6 +42,7 @@ func _press_anim(b: BaseButton, down: bool) -> void:
 
 
 func _haptic() -> void:
+	Sfx.play("click", -6.0)
 	if haptics and OS.has_feature("mobile"):
 		Input.vibrate_handheld(HAPTIC_MS)
 

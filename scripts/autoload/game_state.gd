@@ -109,6 +109,8 @@ const WEATHER := {
 	"neige": {"label": "Neige", "icon": "\ueb3b", "color": Color("dff9fb"), "visitors": 0.7, "thirst": 0.6},
 }
 var weather: String = "soleil"
+## Affluence liée à un événement du jour (festival, influenceuse...)
+var event_traffic: float = 1.0
 
 ## Champs persistés dans la sauvegarde.
 const SAVED_FIELDS := [
@@ -144,6 +146,7 @@ func reset() -> void:
 	review_recent = 0.0
 	_day_timer = 0.0
 	mods = {}
+	event_traffic = 1.0
 	days_in_red = 0
 	start_weekday = 0
 	weather = "soleil"
@@ -183,7 +186,7 @@ func weather_info() -> Dictionary:
 
 ## Multiplicateur d'affluence : jour de la semaine, météo, bonus de mission.
 func traffic_factor() -> float:
-	var f: float = WEEKDAY_TRAFFIC[weekday()] * weather_info().visitors * float(mod("visitors", 1.0))
+	var f: float = WEEKDAY_TRAFFIC[weekday()] * weather_info().visitors * float(mod("visitors", 1.0)) * event_traffic
 	if is_weekend():
 		f *= float(mod("weekend", 1.0))
 	return f
@@ -285,6 +288,7 @@ func can_afford(amount: int) -> bool:
 func spend(amount: int, category := "construction") -> bool:
 	if amount > money:
 		notify.emit("Pas assez d'argent !")
+		Sfx.play("error", -4.0, 0.3)
 		return false
 	_add_expense(amount, category)
 	return true
@@ -302,12 +306,19 @@ func charge(amount: int, category: String) -> void:
 		notify.emit("Caisse dans le rouge ! Réduisez les coûts ou revendez des bâtiments.")
 
 
+func _earn_sound(amount: int) -> void:
+	if amount >= 5:
+		Sfx.play("cash", -16.0, 0.5, 0.08)
+
+
 func earn(amount: int, category: String) -> void:
 	if amount <= 0:
 		return
 	money += amount
 	income_today[category] = income_today.get(category, 0) + amount
 	money_changed.emit(money)
+	if category == "boutiques" and active:
+		_earn_sound(amount)
 
 
 func _add_expense(amount: int, category: String) -> void:
@@ -325,6 +336,16 @@ static func total(d: Dictionary) -> int:
 
 func net_yesterday() -> int:
 	return total(income_yesterday) - total(expense_yesterday)
+
+
+## Bénéfice d'exploitation d'hier : recettes (hors reventes) moins les coûts
+## courants (entretien, salaires, animaux), sans compter les constructions.
+func operating_yesterday() -> int:
+	var inc := total(income_yesterday) - int(income_yesterday.get("reventes", 0))
+	var run := 0
+	for k in ["entretien", "salaires", "animaux"]:
+		run += int(expense_yesterday.get(k, 0))
+	return inc - run
 
 
 func complain(key: String) -> void:

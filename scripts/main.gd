@@ -41,6 +41,14 @@ func _ready() -> void:
 
 	controller.setup(world, camera)
 	hud.setup(world, controller)
+	var ach_timer := Timer.new()
+	ach_timer.wait_time = 2.0
+	ach_timer.autostart = true
+	ach_timer.timeout.connect(_check_achievements)
+	add_child(ach_timer)
+	var events := ParkEvents.new()
+	add_child(events)
+	events.setup(world, hud)
 	camera.ui_blocker = hud.is_over_ui
 	hud.save_requested.connect(_save.bind(true))
 	hud.new_game_requested.connect(_new_game)
@@ -52,7 +60,9 @@ func _ready() -> void:
 	Objectives.mission_won.connect(_on_mission_won)
 	Objectives.mission_lost.connect(_on_mission_lost)
 	GameState.bankrupt.connect(_on_bankrupt)
-	Objectives.mission_goal_done.connect(func(t: String) -> void: GameState.notify.emit("Objectif rempli : %s" % t))
+	Objectives.mission_goal_done.connect(func(t: String) -> void:
+		Sfx.play("unlock")
+		GameState.notify.emit("Objectif rempli : %s" % t))
 
 	# Bornes de la caméra = étendue de la carte iso
 	var poly := world.footprint_polygon(Vector2i.ZERO, IsoWorld.MAP_SIZE)
@@ -73,6 +83,10 @@ func _ready() -> void:
 			hud.show_mission_end(_mission, Objectives.mission_result, 0)
 	elif not _mission.is_empty():
 		hud.show_briefing(_mission)
+		if _mission.id == "c1_pre" and not bool(Progress.settings.get("tutorial_done", false)):
+			hud._root.add_child(Tutorial.new(hud, world))
+	elif not bool(Progress.settings.get("tutorial_done", false)):
+		hud._root.add_child(Tutorial.new(hud, world))
 	else:
 		hud.show_dialog("Jeu libre",
 			"Vous héritez d'un terrain et de %d $.\n\n" % GameState.money
@@ -102,6 +116,17 @@ func _on_day_passed(_day: int) -> void:
 	_save(false)
 
 
+func _check_achievements() -> void:
+	for a in Achievements.all():
+		if Progress.achievements.has(a.id):
+			continue
+		if a.check.call(world):
+			Progress.achievements[a.id] = GameState.day
+			Progress.add_tokens(int(a.tokens))
+			Sfx.play("unlock")
+			hud.show_achievement(a)
+
+
 func _save(manual: bool) -> void:
 	if not is_instance_valid(world) or not world.is_node_ready():
 		return
@@ -111,6 +136,7 @@ func _save(manual: bool) -> void:
 
 
 func _on_objective_completed(_index: int, reward: int) -> void:
+	Sfx.play("unlock")
 	Progress.add_tokens(2)
 	GameState.notify.emit("Objectif atteint ! +%d $ et 2 tickets d'or" % reward)
 
@@ -122,6 +148,7 @@ func _on_campaign_won() -> void:
 
 
 func _on_mission_won(stars: int) -> void:
+	Sfx.play("victory")
 	var gained := Progress.record_mission(_mission, stars)
 	GameState.set_speed(1.0)
 	hud.show_mission_end(_mission, stars, gained)
@@ -129,12 +156,14 @@ func _on_mission_won(stars: int) -> void:
 
 
 func _on_mission_lost() -> void:
+	Sfx.play("defeat")
 	GameState.set_speed(0.0)
 	hud.show_mission_end(_mission, 0, 0)
 	_save(false)
 
 
 func _on_bankrupt() -> void:
+	Sfx.play("defeat")
 	if not _mission.is_empty():
 		Objectives.mission_over = true
 		Objectives.mission_result = 0

@@ -159,7 +159,7 @@ func _build_home() -> void:
 	col.add_theme_constant_override("separation", 14)
 	_home.add_child(col)
 
-	var title := UiTheme.label("BUILD-IT", 104, UiTheme.ACCENT, true)
+	var title := UiTheme.label("BUILD-IT", 92, UiTheme.ACCENT, true)
 	title.add_theme_constant_override("outline_size", 18)
 	title.add_theme_color_override("font_outline_color", Color("1b1f33"))
 	title.add_theme_constant_override("shadow_offset_y", 8)
@@ -170,7 +170,7 @@ func _build_home() -> void:
 	sub.add_theme_color_override("font_outline_color", Color("1b1f33"))
 	col.add_child(sub)
 	var gap := Control.new()
-	gap.custom_minimum_size.y = 18
+	gap.custom_minimum_size.y = 8
 	col.add_child(gap)
 
 	var camp := _menu_button("", "Campagne", "%d missions, de la prairie au parc ultime" % _mission_count(), UiTheme.GOOD)
@@ -182,10 +182,24 @@ func _build_home() -> void:
 	var shop := _menu_button(UiTheme.I_SHOP, "Boutique des plans", "Débloquez attractions, boutiques et animaux", Color("74b9ff"))
 	shop.pressed.connect(func() -> void: _show(_shop_screen))
 	col.add_child(shop)
+	# Ligne de petits boutons : succès, réglages, quitter
+	var small := HBoxContainer.new()
+	small.add_theme_constant_override("separation", 10)
+	col.add_child(small)
+	var ach := _menu_button("\uea3f", "Succès %d/%d" % [Progress.achievements.size(), Achievements.all().size()], "", Color("a29bfe"))
+	ach.custom_minimum_size = Vector2(200, 58)
+	ach.pressed.connect(_open_achievements)
+	small.add_child(ach)
+	var opts := _menu_button("\ue8b8", "Réglages", "", Color("576574"), false)
+	opts.custom_minimum_size = Vector2(196, 58)
+	opts.pressed.connect(_open_settings)
+	small.add_child(opts)
 	if not OS.has_feature("mobile"):
-		var quit := _menu_button("", "Quitter", "", Color("576574"), false)
+		var quit := _menu_button("\ue879", "", "", Color("576574"), false)
+		quit.custom_minimum_size = Vector2(58, 58)
+		quit.tooltip_text = "Quitter"
 		quit.pressed.connect(func() -> void: get_tree().quit())
-		col.add_child(quit)
+		small.add_child(quit)
 
 
 func _mission_count() -> int:
@@ -199,7 +213,7 @@ func _mission_count() -> int:
 func _menu_button(code: String, text: String, caption: String, color: Color, dark := true) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(470, 78 if caption != "" else 60)
+	b.custom_minimum_size = Vector2(470, 74 if caption != "" else 58)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.add_theme_stylebox_override("normal", UiTheme.box(color, 18, color.darkened(0.35), 3, 10))
 	b.add_theme_stylebox_override("hover", UiTheme.box(color.lightened(0.12), 18, Color.WHITE, 3, 12))
@@ -218,7 +232,8 @@ func _menu_button(code: String, text: String, caption: String, color: Color, dar
 	tcol.add_theme_constant_override("separation", -2)
 	tcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(tcol)
-	tcol.add_child(UiTheme.label(text, 28, fg, true))
+	if text != "":
+		tcol.add_child(UiTheme.label(text, 26 if caption != "" else 22, fg, true))
 	if caption != "":
 		tcol.add_child(UiTheme.label(caption, 16, Color(fg, 0.75)))
 	return b
@@ -274,6 +289,91 @@ func _open_sandbox() -> void:
 			((fresh.get_child(0) as HBoxContainer).get_child(1) as Label).text = "Sûr ? L'ancien parc sera effacé")
 	box.add_child(fresh)
 	var back := UiTheme.icon_button(UiTheme.I_BACK, "Retour", 22)
+	back.pressed.connect(func() -> void: _sandbox_dialog.visible = false)
+	box.add_child(back)
+	_sandbox_dialog.visible = true
+
+
+func _open_achievements() -> void:
+	for c in _sandbox_dialog.get_children():
+		c.queue_free()
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sandbox_dialog.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG, 22, UiTheme.ACCENT, 3, 16))
+	center.add_child(panel)
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 20)
+	panel.add_child(m)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	m.add_child(box)
+	box.add_child(UiTheme.label("Succès  %d / %d" % [Progress.achievements.size(), Achievements.all().size()], 28, UiTheme.TEXT, true))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(640, 440)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 8)
+	scroll.add_child(grid)
+	for a in Achievements.all():
+		var done: bool = Progress.achievements.has(a.id)
+		var card := PanelContainer.new()
+		card.custom_minimum_size.x = 310
+		card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.ACCENT if done else UiTheme.BORDER, 2, 8))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		card.add_child(row)
+		row.add_child(UiTheme.icon("\uea3f" if done else UiTheme.I_LOCK, 30, UiTheme.ACCENT if done else UiTheme.MUTED))
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 0)
+		row.add_child(col)
+		col.add_child(UiTheme.label(a.name, 17, UiTheme.TEXT if done else UiTheme.MUTED, true))
+		col.add_child(UiTheme.label("%s · %d tickets" % [a.desc, int(a.tokens)], 13, UiTheme.MUTED))
+		grid.add_child(card)
+	var ok := MissionView.big_button(UiTheme.I_CHECK, "OK", UiTheme.GOOD)
+	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	ok.pressed.connect(func() -> void: _sandbox_dialog.visible = false)
+	box.add_child(ok)
+	_sandbox_dialog.visible = true
+
+
+func _open_settings() -> void:
+	for c in _sandbox_dialog.get_children():
+		c.queue_free()
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sandbox_dialog.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG, 22, UiTheme.ACCENT, 3, 16))
+	center.add_child(panel)
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 24)
+	panel.add_child(m)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	box.custom_minimum_size.x = 420
+	m.add_child(box)
+	box.add_child(SettingsView.new())
+	var reset := UiTheme.icon_button(UiTheme.I_REPLAY, "Effacer toute la progression", 18)
+	reset.pressed.connect(func() -> void:
+		if reset.has_meta("armed"):
+			Progress.reset_profile()
+			SaveGame.delete(SaveGame.PATH)
+			SaveGame.delete(SaveGame.MISSION_PATH)
+			_sandbox_dialog.visible = false
+			_refresh_counters()
+		else:
+			reset.set_meta("armed", true)
+			((reset.get_child(0) as HBoxContainer).get_child(1) as Label).text = "Sûr ? Tout sera perdu")
+	box.add_child(reset)
+	var back := MissionView.big_button(UiTheme.I_CHECK, "OK", UiTheme.GOOD)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func() -> void: _sandbox_dialog.visible = false)
 	box.add_child(back)
 	_sandbox_dialog.visible = true

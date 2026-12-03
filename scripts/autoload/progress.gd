@@ -20,7 +20,12 @@ const STARTER := [
 	&"tree", &"hedge", &"flowers", &"lamp", &"zoo_pen_2", &"zoo_pen_3",
 ]
 
+## Réglages du joueur (son, vibration)
+const DEFAULT_SETTINGS := {"music": 0.6, "sfx": 0.8, "vibration": true, "tutorial_done": false}
+var settings: Dictionary = DEFAULT_SETTINGS.duplicate()
+
 var tokens: int = 0
+var achievements: Dictionary = {} ## id -> jour obtenu
 var unlocked: Dictionary = {} ## id -> true (achetés ou gagnés)
 var mission_stars: Dictionary = {} ## id de mission -> 0..3
 var tokens_earned_total: int = 0
@@ -51,10 +56,16 @@ func is_animal_unlocked(id: StringName) -> bool:
 	return Animals.STARTER.has(id) or unlocked.has(Animals.unlock_key(id))
 
 
+func set_setting(key: String, value: Variant) -> void:
+	settings[key] = value
+	save_profile()
+
+
 func buy_animal(id: StringName) -> bool:
 	var price := Animals.token_price(id)
 	if is_animal_unlocked(id) or tokens < price:
 		return false
+	Sfx.play("unlock")
 	tokens -= price
 	unlocked[Animals.unlock_key(id)] = true
 	save_profile()
@@ -72,6 +83,7 @@ func buy(d: BuildingData) -> bool:
 		return false
 	tokens -= price_of(d)
 	unlocked[d.id] = true
+	Sfx.play("unlock")
 	save_profile()
 	tokens_changed.emit(tokens)
 	unlocks_changed.emit()
@@ -177,6 +189,8 @@ func save_profile() -> void:
 		"tokens_total": tokens_earned_total,
 		"unlocked": unlocked.keys().map(func(k): return String(k)),
 		"stars": mission_stars,
+		"settings": settings,
+		"achievements": achievements,
 	}
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f:
@@ -188,6 +202,8 @@ func load_profile() -> void:
 	tokens_earned_total = 0
 	unlocked = {}
 	mission_stars = {}
+	settings = DEFAULT_SETTINGS.duplicate()
+	achievements = {}
 	if not FileAccess.file_exists(PATH):
 		tokens = WELCOME_TOKENS
 		return
@@ -198,6 +214,13 @@ func load_profile() -> void:
 	tokens_earned_total = int(data.get("tokens_total", tokens))
 	for id in data.get("unlocked", []):
 		unlocked[StringName(id)] = true
+	var ac = data.get("achievements", {})
+	if typeof(ac) == TYPE_DICTIONARY:
+		achievements = ac
+	var se = data.get("settings", {})
+	if typeof(se) == TYPE_DICTIONARY:
+		for k in se:
+			settings[k] = se[k]
 	var st = data.get("stars", {})
 	if typeof(st) == TYPE_DICTIONARY:
 		for k in st:
@@ -205,6 +228,7 @@ func load_profile() -> void:
 
 
 func reset_profile() -> void:
+	achievements = {}
 	tokens = 0
 	tokens_earned_total = 0
 	unlocked = {}

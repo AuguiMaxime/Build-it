@@ -131,8 +131,8 @@ func goal_value(g: Dictionary) -> float:
 		"visitors_total": return GameState.visitors_total
 		"stars": return GameState.stars()
 		"money": return GameState.money
-		"profit": return GameState.net_yesterday()
-		"rides": return _count_kind(BuildingData.Kind.RIDE) - world.enclosure_count()
+		"profit": return GameState.operating_yesterday()
+		"rides": return _count_rides()
 		"distinct_rides": return _distinct_rides()
 		"animals": return world.animal_count()
 		"welfare": return world.average_welfare() if world.enclosure_count() > 0 else 0.0
@@ -241,6 +241,15 @@ func _count_category(cat: BuildingData.Category) -> int:
 	var n := 0
 	for b in world.buildings:
 		if b.data.category == cat:
+			n += 1
+	return n
+
+
+## Attractions (hors enclos du zoo)
+func _count_rides() -> int:
+	var n := 0
+	for b in world.buildings:
+		if b.data.kind == BuildingData.Kind.RIDE and not b.data.is_enclosure():
 			n += 1
 	return n
 

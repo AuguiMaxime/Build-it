@@ -327,6 +327,8 @@ func place_building(data: BuildingData, origin: Vector2i, free := false, rot := 
 	buildings_changed.emit()
 	if not free and data.is_usable() and access_cells(b).is_empty():
 		GameState.notify.emit("%s n'est relié à aucun chemin !" % data.display_name)
+	if not free:
+		Sfx.play("build")
 	return b
 
 
@@ -384,6 +386,8 @@ func bulldoze(cell: Vector2i) -> bool:
 
 
 func demolish(b: Building, refund_ratio := 0.5) -> void:
+	if not b.natural:
+		Sfx.play("demolish", -3.0)
 	for c in b.cells():
 		_occupied.erase(c)
 	buildings.erase(b)
@@ -558,6 +562,13 @@ func _spawn_interval() -> float:
 
 func _try_spawn_visitor() -> void:
 	if GameState.visitors_in_park >= max_visitors():
+		return
+	spawn_visitor()
+
+
+## Fait entrer un visiteur (force : même si le parc est plein, ex. car scolaire)
+func spawn_visitor(force := false) -> void:
+	if not force and GameState.visitors_in_park >= max_visitors():
 		return
 	var v: Visitor = VisitorScript.new()
 	v.setup(self, entrance_cell)
@@ -817,6 +828,7 @@ func add_animal(b: Building, id: StringName) -> bool:
 	if not GameState.spend(int(info.price), "animaux"):
 		return false
 	b.animals.append(id)
+	Sfx.play("animal", -2.0, 0.15, 0.15)
 	b.welfare = minf(b.welfare, 70.0)
 	update_zoo(0.0)
 	float_text(b.global_position + Vector2(0, -50), "+1 %s" % info.name.to_lower(), UiTheme.GOOD)

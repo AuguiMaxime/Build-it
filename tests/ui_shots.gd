@@ -14,6 +14,7 @@ func _ready() -> void:
 	SaveGame.MISSION_PATH = "user://ui_mission.json"
 	Progress.PATH = "user://ui_profile.json"
 	Progress.reset_profile()
+	Progress.settings["tutorial_done"] = true
 	SaveGame.delete(SaveGame.PATH)
 	SaveGame.delete(SaveGame.MISSION_PATH)
 	Progress.tokens = 46
@@ -32,6 +33,12 @@ func _ready() -> void:
 	await _snap("menu_3_campagne_zoo")
 	menu._show(menu._shop_screen)
 	await _snap("menu_4_boutique")
+	menu._show(menu._home)
+	Progress.achievements = {"first_ride": 1, "visitors_50": 2, "thrill": 3}
+	menu._open_achievements()
+	await _snap("menu_5_succes")
+	menu._open_settings()
+	await _snap("menu_6_reglages")
 	menu.queue_free()
 	await get_tree().process_frame
 
@@ -49,6 +56,15 @@ func _ready() -> void:
 	var cam: Camera2D = main.get_node("Camera")
 	await _snap("jeu_1_briefing")
 	hud.close_panels()
+	var tuto := Tutorial.new(hud, world)
+	hud._root.add_child(tuto)
+	tuto._i = 2
+	tuto._show_step()
+	await _snap("jeu_0_tutoriel")
+	tuto.queue_free()
+	hud.show_achievement(Achievements.all()[1])
+	await get_tree().create_timer(0.6).timeout
+	await _snap("jeu_0b_succes")
 	GameState.money = 200000
 	var e := world.entrance_cell
 	for b in world.buildings.duplicate():
