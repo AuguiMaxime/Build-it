@@ -6,6 +6,7 @@ extends RefCounted
 ## Les tests utilisent un autre fichier pour ne jamais toucher à la vraie partie.
 static var PATH := "user://save.json"
 static var MISSION_PATH := "user://mission.json"
+static var CREATIVE_PATH := "user://creative.json"
 
 ## Enclos de la version précédente (une espèce par enclos) -> [enclos, espèce]
 const LEGACY_PENS := {
@@ -72,6 +73,7 @@ static func save(world: IsoWorld) -> bool:
 			"revenue": b.total_revenue,
 			"condition": b.condition,
 			"broken": b.broken,
+			"vandalized": b.vandalized,
 			"level": b.level,
 			"rot": b.rot,
 			"natural": b.natural,
@@ -94,6 +96,8 @@ static func save(world: IsoWorld) -> bool:
 			"cleaner": world.staff_count(Staff.Role.CLEANER),
 			"mechanic": world.staff_count(Staff.Role.MECHANIC),
 			"keeper": world.staff_count(Staff.Role.KEEPER),
+			"security": world.staff_count(Staff.Role.SECURITY),
+			"entertainer": world.staff_count(Staff.Role.ENTERTAINER),
 		},
 		"objectives": {"index": Objectives.index, "won": Objectives.won,
 			"goals_done": Objectives.goals_done, "over": Objectives.mission_over, "result": Objectives.mission_result},
@@ -178,6 +182,7 @@ static func load_into(world: IsoWorld) -> bool:
 			b.total_revenue = int(bd.get("revenue", 0))
 			b.condition = float(bd.get("condition", 100.0))
 			b.broken = bool(bd.get("broken", false))
+			b.vandalized = bool(bd.get("vandalized", false))
 	world.buildings_changed.emit()
 	var litter: Array = []
 	for e in data.get("litter", []):
@@ -190,6 +195,10 @@ static func load_into(world: IsoWorld) -> bool:
 		world.hire(Staff.Role.MECHANIC)
 	for i in int(st.get("keeper", 0)):
 		world.hire(Staff.Role.KEEPER)
+	for i in int(st.get("security", 0)):
+		world.hire(Staff.Role.SECURITY)
+	for i in int(st.get("entertainer", 0)):
+		world.hire(Staff.Role.ENTERTAINER)
 	var obj: Dictionary = data.get("objectives", {})
 	Objectives.index = clampi(int(obj.get("index", 0)), 0, Objectives.count())
 	Objectives.won = bool(obj.get("won", false))

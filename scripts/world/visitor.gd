@@ -35,12 +35,33 @@ const PROFILES := {
 		"family": 1.1, "thrill": 1.0, "shop": 2.2, "cash": 1.7, "beauty": true},
 }
 
+## Prénoms tirés au hasard (affichés quand on inspecte un visiteur)
+const FIRST_NAMES := ["Léa", "Hugo", "Chloé", "Lucas", "Emma", "Nathan", "Jade", "Louis", "Inès", "Gabriel",
+	"Manon", "Arthur", "Camille", "Jules", "Sarah", "Raphaël", "Zoé", "Adam", "Lina", "Tom", "Alice", "Noah",
+	"Rose", "Ethan", "Anna", "Paul", "Mila", "Sacha", "Eva", "Léo", "Yanis", "Nina", "Marius", "Lou", "Théo"]
+const LAST_NAMES := ["Martin", "Bernard", "Dubois", "Thomas", "Robert", "Richard", "Petit", "Durand", "Leroy",
+	"Moreau", "Simon", "Laurent", "Lefebvre", "Michel", "Garcia", "Roux", "Fournier", "Girard", "Bonnet", "Mercier"]
+## Intensité supportée (sur 10) : [minimum souhaité, maximum toléré] selon le profil
+const INTENSITY_RANGE := {
+	"famille": [0.0, 5.0], "ado": [4.0, 10.0], "gourmand": [1.0, 7.0], "senior": [0.0, 3.5], "touriste": [1.0, 7.0],
+}
+const NAUSEA_SICK := 65.0 ## au-dessus, le visiteur est malade
+const MAX_THOUGHTS := 6
+
 var world: IsoWorld
 var state: State = State.IDLE
 var cell: Vector2i
 var profile: String = "famille"
 var cash: int
 var happiness: float = 60.0 ## 0..100
+var visitor_name := ""
+var nausea := 0.0 ## 0..100
+var min_intensity := 0.0
+var max_intensity := 5.0
+## Dernières pensées : [{text, good}]
+var thoughts: Array = []
+var selected := false
+var _thought_once: Dictionary = {}
 var needs := {"hunger": 0.0, "thirst": 0.0, "bladder": 0.0, "fatigue": 0.0} ## 0..100
 var target: Building
 var has_trash := false
@@ -50,6 +71,8 @@ var _path: PackedVector2Array
 var _path_idx := 0
 var _target_cell: Vector2i
 var _patience := 0.0
+var _entertained := 0.0
+var _ent_check := 0.0
 var _stay := 0.0
 var _max_stay := MAX_STAY
 var _think := 0.0
@@ -65,6 +88,12 @@ func setup(w: IsoWorld, start: Vector2i) -> void:
 	cell = start
 	profile = _pick_profile()
 	var p: Dictionary = PROFILES[profile]
+	var first: String = FIRST_NAMES[randi() % FIRST_NAMES.size()]
+	var last: String = LAST_NAMES[randi() % LAST_NAMES.size()]
+	visitor_name = ("Famille %s" % last) if profile == "famille" else "%s %s." % [first, last.substr(0, 1)]
+	var ir: Array = INTENSITY_RANGE[profile]
+	min_intensity = maxf(0.0, ir[0] + randf_range(-1.0, 1.0))
+	max_intensity = clampf(ir[1] + randf_range(-1.5, 1.0), min_intensity + 2.0, 10.0)
 	cash = int(randi_range(40, 150) * p.cash)
 	for k in needs:
 		needs[k] = randf_range(0.0, 30.0)
@@ -75,10 +104,16 @@ func setup(w: IsoWorld, start: Vector2i) -> void:
 	_offset = Vector2(randf_range(-8, 8), randf_range(-3, 3))
 	_shirt = Color(p.color).lerp(Color.from_hsv(randf(), 0.6, 0.9), 0.4)
 	position = world.cell_center(cell) + _offset
-	var over := GameState.entry_fee - GameState.fair_entry_fee()
-	if over > 0:
+	var over := GameState.effective_entry_fee() - GameState.fair_entry_fee()
+	if GameState.campaign_active("gratuit") > 0:
+		think("Entrée gratuite aujourd'hui, génial !", true)
+	elif over > 0:
 		happiness -= over * 1.5
 		complain_once("entree")
+	elif GameState.effective_entry_fee() <= GameState.fair_entry_fee() * 0.6:
+		think("Quelle entrée bon marché !", true)
+	else:
+		think("Vivement les attractions !", true)
 
 
 static func _pick_profile() -> String:
@@ -109,6 +144,9 @@ func _process(delta: float) -> void:
 		if PROFILES[profile].get("beauty", false) and walking:
 			happiness += delta * GameState.rating("beauty") / 100.0 * 0.4
 	happiness = clampf(happiness, 0.0, 100.0)
+	nausea = maxf(0.0, nausea - delta * 1.5)
+	if happiness > 88.0:
+		think_once("great", "Ce parc est génial !", true)
 
 	if has_trash and state != State.RIDING and state != State.QUEUED:
 		_trash_timer -= delta
@@ -124,8 +162,21 @@ func _process(delta: float) -> void:
 		State.WALKING, State.LEAVING:
 			_walk(delta)
 		State.QUEUED:
-			_patience -= delta
-			happiness -= delta * 0.5
+			if _entertained > 0.0:
+				# Une mascotte fait patienter la file
+				_entertained -= delta
+				_patience -= delta * 0.4
+				happiness += delta * 0.3
+			else:
+				_patience -= delta
+				happiness -= delta * 0.5
+			_ent_check -= delta
+			if _ent_check <= 0.0:
+				_ent_check = 1.0
+				if world.entertainer_near(cell, 4):
+					if _entertained <= 0.0:
+						think_once("mascotte", "La mascotte est trop drôle !", true)
+					_entertained = 1.2
 			if _patience <= 0.0 or not is_instance_valid(target):
 				if is_instance_valid(target):
 					target.leave_queue(self)
@@ -143,6 +194,46 @@ func complain_once(key: String) -> void:
 	if not _complained.has(key):
 		_complained[key] = true
 		GameState.complain(key)
+		think(GameState.COMPLAINT_LABELS.get(key, key), false)
+
+
+## Ajoute une pensée (visible quand on inspecte le visiteur)
+func think(text: String, good: bool) -> void:
+	thoughts.push_front({"text": text, "good": good})
+	if thoughts.size() > MAX_THOUGHTS:
+		thoughts.pop_back()
+
+
+func think_once(key: String, text: String, good: bool) -> void:
+	if not _thought_once.has(key):
+		_thought_once[key] = true
+		think(text, good)
+
+
+func profile_label() -> String:
+	return PROFILES[profile].label
+
+
+## Phrase d'humeur générale
+func mood_text() -> String:
+	if happiness >= 80: return "Ravi"
+	if happiness >= 60: return "Content"
+	if happiness >= 40: return "Mitigé"
+	if happiness >= 20: return "Mécontent"
+	return "Furieux"
+
+
+func state_text() -> String:
+	match state:
+		State.WALKING:
+			return "Se dirige vers %s" % target.data.display_name if is_instance_valid(target) else "Se promène"
+		State.QUEUED:
+			return "Fait la queue pour %s" % target.data.display_name if is_instance_valid(target) else "Fait la queue"
+		State.RIDING:
+			return "Profite de %s" % target.data.display_name if is_instance_valid(target) else "Occupé"
+		State.LEAVING:
+			return "Rentre chez lui"
+	return "Réfléchit à la suite"
 
 
 func complaints() -> Array:
@@ -189,6 +280,14 @@ func _on_step() -> void:
 			complain_once("sale")
 	if has_trash and world.bin_near(cell):
 		has_trash = false
+	# Un visiteur furieux peut casser un banc, une poubelle, une lampe...
+	if happiness < 30.0 and randf() < 0.05 and not world.security_near(cell):
+		var b := world.vandal_target(cell)
+		if b != null:
+			b.vandalize()
+			happiness += 5.0
+			think("J'ai cassé un truc, ce parc est nul !", false)
+			GameState.notify.emit("Vandalisme : %s cassé" % b.data.display_name)
 
 
 func _arrived() -> void:
@@ -210,9 +309,20 @@ func _arrived() -> void:
 
 ## Intérêt pour un bâtiment (0 = aucun).
 func _score(b: Building) -> float:
-	if not b.is_open() or b.ticket_price > cash or b.is_queue_full():
+	if not b.is_open() or b.is_queue_full():
 		return 0.0
 	var d := b.data
+	if b.ticket_price > cash:
+		if d.is_ride() or d.category == BuildingData.Category.SHOP:
+			think_once("poor", "Je n'ai plus assez d'argent", false)
+		return 0.0
+	# Attractions : chacun a ses limites d'intensité
+	if d.intensity > 0.0:
+		if d.intensity > max_intensity + 0.5:
+			think_once("int_" + String(d.id), "« %s » est bien trop intense pour moi" % d.display_name, false)
+			return 0.0
+		if d.intensity < min_intensity - 1.0:
+			think_once("gentle_" + String(d.id), "« %s », c'est pour les bébés" % d.display_name, false)
 	var p: Dictionary = PROFILES[profile]
 	var need_score: float = (needs.hunger * maxf(0.0, d.hunger_relief)
 		+ needs.thirst * maxf(0.0, d.thirst_relief)
@@ -223,6 +333,12 @@ func _score(b: Building) -> float:
 	if d.is_ride():
 		var taste: float = p.thrill if d.category == BuildingData.Category.THRILL else p.family
 		fun = b.appeal() * taste / (1.0 + _visited.get(d.id, 0) * 1.5) * (1.0 - urgent / 200.0)
+		if d.intensity > 0.0:
+			fun *= 0.7 + d.excitement * 0.06
+			if d.intensity < min_intensity - 1.0:
+				fun *= 0.3
+			# Après une nausée, on évite les manèges qui secouent
+			fun *= 1.0 - clampf(nausea / 100.0 * d.nausea / 10.0 * 1.5, 0.0, 0.9)
 	elif d.category == BuildingData.Category.SHOP:
 		# Envie d'achat : selon le profil et l'argent qu'il reste
 		fun = b.appeal() * 0.7 * p.shop * clampf(cash / 60.0, 0.2, 1.5) / (1.0 + _visited.get(d.id, 0) * 3.0)
@@ -277,6 +393,7 @@ func _go_idle() -> void:
 
 
 func _leave() -> void:
+	think("Il est temps de rentrer", happiness >= 50.0)
 	if is_instance_valid(target) and state == State.QUEUED:
 		target.leave_queue(self)
 	target = null
@@ -318,6 +435,7 @@ func on_ride_finished(b: Building) -> void:
 	visible = true
 	var d := b.data
 	happiness += b.appeal()
+	_after_ride_feelings(b)
 	if d.is_enclosure() and b.welfare < 45.0:
 		happiness -= 6.0
 		complain_once("animaux")
@@ -334,6 +452,47 @@ func on_ride_finished(b: Building) -> void:
 	cell = _target_cell
 	position = world.cell_center(cell) + _offset
 	_go_idle()
+
+
+## Pensées et nausée après une attraction ou un achat
+func _after_ride_feelings(b: Building) -> void:
+	var d := b.data
+	if d.intensity > 0.0:
+		var thrill := d.intensity / maxf(1.0, max_intensity)
+		if thrill > 0.8:
+			think("« %s » : j'ai eu peur, mais quel frisson !" % d.display_name, true)
+		elif b.appeal() > 20.0:
+			think("« %s » était génial !" % d.display_name, true)
+		else:
+			think("« %s » était sympa" % d.display_name, true)
+		# Nausée : plus forte si on vient de manger
+		var gain := d.nausea * randf_range(3.0, 8.0) * (1.4 if needs.hunger < 20.0 else 1.0)
+		nausea += gain
+		if nausea >= NAUSEA_SICK:
+			_be_sick()
+		elif nausea > 35.0:
+			think("Je me sens un peu barbouillé…", false)
+	elif d.is_enclosure():
+		think("Les animaux de « %s » sont adorables !" % d.display_name if b.welfare >= 60.0 else "Les animaux ont l'air tristes…", b.welfare >= 60.0)
+	elif d.hunger_relief > 20.0:
+		think("Ce repas était délicieux", true)
+	elif d.thirst_relief > 20.0:
+		think("Ça désaltère !", true)
+	elif d.bladder_relief > 20.0:
+		think("Ouf, ça va mieux", true)
+	elif d.category == BuildingData.Category.SHOP:
+		think("J'ai trouvé un joli souvenir", true)
+	# S'asseoir calme l'estomac
+	nausea = maxf(0.0, nausea - d.fatigue_relief * 0.8)
+
+
+func _be_sick() -> void:
+	nausea = 15.0
+	happiness -= 15.0
+	complain_once("malade")
+	think("Beurk… j'ai été malade", false)
+	world.add_litter(cell)
+	world.add_litter(cell)
 
 
 func on_building_broken(_b: Building) -> void:
@@ -355,9 +514,13 @@ func on_building_removed(_b: Building, penalty := 8.0) -> void:
 # --- Rendu placeholder ---------------------------------------------------------------
 
 func _draw() -> void:
+	if selected:
+		var r := 7.0 + sin(Time.get_ticks_msec() / 150.0) * 1.5
+		draw_arc(Vector2(0, -2), r, 0, TAU, 24, UiTheme.ACCENT, 2.0)
+		draw_arc(Vector2(0, -2), r + 3, 0, TAU, 24, Color(UiTheme.ACCENT, 0.4), 1.5)
 	draw_circle(Vector2(0, 0), 3.0, Color(0, 0, 0, 0.25))
 	draw_rect(Rect2(-2.5, -11, 5, 8), _shirt)
-	draw_circle(Vector2(0, -14), 3.0, Color("f5cba7"))
+	draw_circle(Vector2(0, -14), 3.0, Color("f5cba7").lerp(Color("9be15d"), clampf((nausea - 30.0) / 40.0, 0.0, 0.8)))
 	if has_trash:
 		draw_rect(Rect2(2.5, -8, 2.5, 3), Color.WHITE)
 	# Petite bulle d'humeur

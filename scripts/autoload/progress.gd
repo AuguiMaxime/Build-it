@@ -21,7 +21,7 @@ const STARTER := [
 ]
 
 ## Réglages du joueur (son, vibration)
-const DEFAULT_SETTINGS := {"music": 0.6, "sfx": 0.8, "vibration": true, "tutorial_done": false}
+const DEFAULT_SETTINGS := {"music": 0.6, "sfx": 0.8, "vibration": true, "tutorial_done": false, "day_night": true}
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate()
 
 var tokens: int = 0
@@ -44,6 +44,8 @@ func _ready() -> void:
 # --- Déblocages ------------------------------------------------------------------
 
 func is_unlocked(d: BuildingData) -> bool:
+	if is_creative():
+		return true
 	return STARTER.has(d.id) or unlocked.has(d.id)
 
 
@@ -53,6 +55,8 @@ static func price_of(d: BuildingData) -> int:
 
 
 func is_animal_unlocked(id: StringName) -> bool:
+	if is_creative():
+		return true
 	return Animals.STARTER.has(id) or unlocked.has(Animals.unlock_key(id))
 
 
@@ -109,7 +113,7 @@ func unlocked_count() -> int:
 
 
 func add_tokens(n: int) -> void:
-	if n <= 0:
+	if n <= 0 or is_creative():
 		return
 	tokens += n
 	tokens_earned_total += n
@@ -166,6 +170,8 @@ func current_mission() -> Dictionary:
 
 ## Fichier de sauvegarde de la partie en cours
 func save_path() -> String:
+	if mode == "creative":
+		return SaveGame.CREATIVE_PATH
 	return SaveGame.MISSION_PATH if mode == "mission" else SaveGame.PATH
 
 
@@ -173,6 +179,17 @@ func start_sandbox(fresh: bool) -> void:
 	mode = "sandbox"
 	mission_id = ""
 	fresh_start = fresh
+
+
+## Bac à sable : argent illimité, tout débloqué, pas de tickets ni de succès
+func start_creative(fresh: bool) -> void:
+	mode = "creative"
+	mission_id = ""
+	fresh_start = fresh
+
+
+func is_creative() -> bool:
+	return mode == "creative"
 
 
 func start_mission(id: String, fresh: bool) -> void:

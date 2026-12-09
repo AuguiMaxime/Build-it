@@ -9,6 +9,7 @@ extends Node
 signal mode_changed(hint: String)
 ## Toucher un bâtiment hors mode construction (null = touché dans le vide)
 signal building_selected(b: Building)
+signal visitor_selected(v: Visitor)
 ## État du fantôme / de la parcelle pour l'interface (bouton de validation)
 signal ghost_changed(shown: bool, valid: bool)
 ## Une annulation est possible (ou ne l'est plus)
@@ -189,6 +190,10 @@ func _on_tap(world_pos: Vector2) -> void:
 	var cell := world.world_to_cell(world_pos)
 	match mode:
 		Mode.NONE:
+			var v := world.visitor_near(world_pos)
+			if v:
+				visitor_selected.emit(v)
+				return
 			building_selected.emit(world.building_at(cell))
 		Mode.PLACE, Mode.MOVE:
 			# Un clic pose (ou déplace) l'aperçu. On ne construit qu'avec le bouton.

@@ -45,6 +45,8 @@ const NEEDS := {
 @export var texture: Texture2D
 ## Style de dessin procédural (voir BuildingArt) et couleur secondaire
 @export var art: StringName = &"block"
+## Thème de zone (pirate, western, espace, conte) : un décor à thème près d'une attraction la rend plus attirante
+@export var theme: StringName = &""
 @export var accent: Color = Color.WHITE
 
 @export_group("Économie")
@@ -61,6 +63,12 @@ const NEEDS := {
 @export var wear: float = 0.0 ## usure par cycle (en % d'état), 0 = jamais en panne
 @export var bin_radius: int = 0 ## > 0 : poubelle, en cases
 @export var leaves_trash := false ## les clients repartent avec un déchet
+
+@export_group("Sensations (attractions)")
+## Sur 10 : plaisir procuré, violence ressentie, risque de nausée
+@export var excitement: float = 0.0
+@export var intensity: float = 0.0
+@export var nausea: float = 0.0
 
 @export_group("Zoo")
 @export var species: StringName = &"" ## espèce (enclos)

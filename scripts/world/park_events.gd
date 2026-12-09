@@ -6,6 +6,17 @@ extends Node
 
 const CHANCE := 0.3 ## probabilité d'un événement chaque jour (à partir du jour 3)
 
+const AWARD_PERIOD := 28 ## une « année » de parc = 28 jours
+
+## Prix annuels : [clé, titre, bon ?]
+const AWARDS := {
+	"clean": ["Parc le plus propre", true], "food": ["Meilleure restauration", true],
+	"beauty": ["Plus beau parc", true], "safe": ["Parc le plus sûr", true],
+	"zoo": ["Meilleur zoo", true], "thrill": ["Meilleures sensations fortes", true],
+	"happy": ["Visiteurs les plus heureux", true],
+	"dirty": ["Parc le plus sale", false], "overpriced": ["Parc le plus cher", false],
+}
+
 var world: IsoWorld
 var hud: Hud
 
@@ -18,6 +29,9 @@ func setup(w: IsoWorld, h: Hud) -> void:
 
 func _on_day(day: int) -> void:
 	GameState.event_traffic = 1.0
+	if day > 1 and day % AWARD_PERIOD == 0 and not Objectives.mission_over:
+		_give_awards(day)
+		return
 	if day < 3 or randf() > CHANCE or Objectives.mission_over:
 		return
 	var pool := _available()
@@ -153,3 +167,44 @@ func _baby_animal() -> void:
 	world.buildings_changed.emit()
 	GameState.popularity = minf(100.0, GameState.popularity + 3.0)
 	_show("Une naissance au zoo !", "Les animaux sont si bien traités qu'un bébé %s est né ! Le public accourt : popularité +3." % Animals.info(pick[1]).name.to_lower(), true)
+
+
+
+## Remise des prix annuels selon les jauges du parc
+func _give_awards(day: int) -> void:
+	var v: Dictionary = GameState.ratings
+	var won: Array[String] = []
+	if float(v.get("clean", 0)) >= 85.0: won.append("clean")
+	if float(v.get("food", 0)) >= 90.0 and float(v.get("drink", 0)) >= 85.0: won.append("food")
+	if float(v.get("beauty", 0)) >= 85.0: won.append("beauty")
+	if float(v.get("reliability", 0)) >= 90.0 and world.vandalized_count() == 0: won.append("safe")
+	if world.animal_count() >= 6 and world.avg_welfare() >= 75.0: won.append("zoo")
+	var thrill := 0
+	for b in world.buildings:
+		if b.data.is_ride() and b.data.intensity >= 7.0:
+			thrill += 1
+	if thrill >= 3: won.append("thrill")
+	if GameState.avg_happiness >= 80.0: won.append("happy")
+	if float(v.get("clean", 100)) < 45.0: won.append("dirty")
+	var fair := ParkRatings.fair_entry_fee(v)
+	if GameState.entry_fee > fair * 1.4 + 2: won.append("overpriced")
+	var lines: Array[String] = []
+	var tokens := 0
+	for k in won:
+		var info: Array = AWARDS[k]
+		GameState.awards.append({"day": day, "key": k})
+		if info[1]:
+			GameState.popularity = minf(100.0, GameState.popularity + 5.0)
+			tokens += 2
+			lines.append("• %s : popularité +5" % info[0])
+		else:
+			GameState.popularity = maxf(0.0, GameState.popularity - 5.0)
+			lines.append("• %s (blâme) : popularité −5" % info[0])
+	if tokens > 0 and not Progress.is_creative():
+		Progress.add_tokens(tokens)
+		lines.append("+%d jetons de boutique" % tokens)
+	var year := day / AWARD_PERIOD
+	if lines.is_empty():
+		_show("Prix de l'année %d" % year, "Aucun prix cette année. Visez la propreté, la beauté, la sécurité ou des visiteurs ravis !", false)
+	else:
+		_show("Prix de l'année %d" % year, "\n".join(lines), tokens > 0)

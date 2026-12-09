@@ -23,6 +23,11 @@ var level: int = 1 ## améliorations : +35 % capacité, +30 % attrait par niveau
 ## Orientation : 0 = façade vers +v (avant-gauche), 1 = +u (avant-droite), 2 = -v, 3 = -u
 var rot: int = 0
 var broken := false
+## Cassé par un visiteur mécontent (banc, poubelle, lampadaire, décor) : à réparer par un mécanicien
+var vandalized := false
+## Bonus d'attrait des décors à thème proches (0..0.3) et thème dominant
+var theme_bonus := 0.0
+var theme_name: StringName = &""
 ## Zoo : animaux (ids d'espèces), sol de l'enclos, bien-être (0..100),
 ## nourriture (0..100), besoins remplis (clé -> 0..1) et problèmes à afficher
 var animals: Array[StringName] = []
@@ -107,7 +112,9 @@ func change_price(delta_price: int) -> void:
 # --- Valeurs effectives (selon le niveau) ---------------------------------------
 
 func appeal() -> float:
-	var a := data.appeal * (1.0 + 0.3 * (level - 1))
+	if vandalized:
+		return 0.0
+	var a := data.appeal * (1.0 + 0.3 * (level - 1)) * (1.0 + theme_bonus)
 	if data.is_enclosure():
 		a = animals_appeal() * (1.0 + 0.15 * (level - 1))
 		a *= (0.3 + 0.7 * welfare / 100.0) * float(GameState.mod("appeal_zoo", 1.0))
@@ -217,6 +224,7 @@ func repair_cost() -> int:
 func repair() -> void:
 	condition = 100.0
 	broken = false
+	vandalized = false
 	mechanic_assigned = false
 	queue_redraw()
 	_try_start()
@@ -224,6 +232,8 @@ func repair() -> void:
 
 func is_open() -> bool:
 	if data.is_enclosure() and animals.is_empty():
+		return false
+	if vandalized:
 		return false
 	return not broken and data.is_usable()
 
@@ -347,7 +357,7 @@ func _draw() -> void:
 	var tint := Color.WHITE
 	if is_ghost:
 		tint = Color(0.75, 1.0, 0.75, 0.7) if ghost_valid else Color(1.0, 0.45, 0.45, 0.7)
-	elif broken:
+	elif broken or vandalized:
 		tint = Color(0.65, 0.6, 0.6)
 
 	var top := _poly[0]
@@ -385,6 +395,11 @@ func _draw() -> void:
 
 	var center := (top + bottom) * 0.5 + Vector2(0, -art_top)
 	var font := UiTheme.font_bold()
+	if vandalized:
+		_draw_centered(font, "VANDALISÉ", center + Vector2(0, -4), 12, Color("fdcb6e"))
+		draw_line(center + Vector2(-8, 4), center + Vector2(8, 16), Color("2d3436"), 2.0)
+		draw_line(center + Vector2(8, 4), center + Vector2(-8, 16), Color("2d3436"), 2.0)
+		return
 	if broken:
 		_draw_centered(font, "EN PANNE", center + Vector2(0, -4), 13, Color("ff7675"))
 		var tt := Time.get_ticks_msec() / 400.0
@@ -414,3 +429,20 @@ func _draw() -> void:
 func _draw_centered(font: Font, text: String, at: Vector2, size: int, color: Color) -> void:
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	draw_string(font, at + Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+
+
+
+## Petits objets qu'un visiteur furieux peut casser
+func can_vandalize() -> bool:
+	if vandalized or is_ghost:
+		return false
+	if data.is_enclosure() or data.is_ride() or data.cost > 800:
+		return false
+	return data.kind == BuildingData.Kind.DECOR or data.bin_radius > 0 or data.art == &"bench"
+
+
+func vandalize() -> void:
+	vandalized = true
+	queue_redraw()
+	if world and data.theme != &"":
+		world.update_themes()

@@ -24,6 +24,10 @@ func _ready() -> void:
 	GameState.active = true
 	Objectives.reset()
 	Objectives.world = world
+	if Progress.is_creative():
+		GameState.unlimited = true
+		GameState.money = GameState.UNLIMITED_MONEY
+		GameState.popularity = 60.0
 	if not _mission.is_empty():
 		GameState.apply_mission(_mission)
 		Objectives.start_mission(_mission)
@@ -39,6 +43,9 @@ func _ready() -> void:
 		TerrainGen.generate(world, _mission)
 		GameState.apply_mission(_mission)
 
+	if Progress.is_creative():
+		GameState.unlimited = true
+		GameState.money = maxi(GameState.money, GameState.UNLIMITED_MONEY)
 	controller.setup(world, camera)
 	hud.setup(world, controller)
 	var ach_timer := Timer.new()
@@ -46,6 +53,11 @@ func _ready() -> void:
 	ach_timer.autostart = true
 	ach_timer.timeout.connect(_check_achievements)
 	add_child(ach_timer)
+	hud.layer = 10
+	var day_night := DayNight.new()
+	day_night.name = "DayNight"
+	add_child(day_night)
+	day_night.setup(world)
 	var events := ParkEvents.new()
 	add_child(events)
 	events.setup(world, hud)
@@ -117,6 +129,8 @@ func _on_day_passed(_day: int) -> void:
 
 
 func _check_achievements() -> void:
+	if Progress.is_creative():
+		return
 	for a in Achievements.all():
 		if Progress.achievements.has(a.id):
 			continue

@@ -68,6 +68,14 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 		&"hedge": top = _hedge()
 		&"flowers": top = _flowers()
 		&"lamp": top = _lamp()
+		&"th_mast": top = _th_mast()
+		&"th_treasure": top = _th_treasure()
+		&"th_cactus": top = _th_cactus()
+		&"th_wagon": top = _th_wagon()
+		&"th_rocket": top = _th_rocket()
+		&"th_planet": top = _th_planet()
+		&"th_mushroom": top = _th_mushroom()
+		&"th_tower": top = _th_tower()
 		&"fountain": top = _fountain()
 		&"arch": top = _arch()
 		&"pond": top = _pond()
@@ -2862,3 +2870,113 @@ static func _species_decor(sp: StringName, a: float, b: float, has_pool: bool, p
 			for k in 2:
 				var lq := lp(a - 0.3 + k * 0.35, b - 0.2 + k * 0.3, 0.5)
 				line(lq, lq + Vector2(14, -4), Color("5d4037"), 3.5)
+
+
+
+# --- Décors à thème -------------------------------------------------------------
+
+static func _th_mast() -> float:
+	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var base := lp(0.5, 0.5, 0)
+	line(base, base + Vector2(0, -52), _d.color, 3.0)
+	line(base + Vector2(-10, -40), base + Vector2(10, -40), _d.color.darkened(0.2), 2.0)
+	var wave := sin(_t * 4.0) * 2.0
+	poly([base + Vector2(0, -52), base + Vector2(18, -50 + wave), base + Vector2(18, -38 + wave), base + Vector2(0, -40)], _d.accent)
+	dot(base + Vector2(9, -46 + wave * 0.5), 2.5, Color.WHITE)
+	line(base + Vector2(6, -42 + wave * 0.5), base + Vector2(12, -42 + wave * 0.5), Color.WHITE, 1.2)
+	dot(base + Vector2(0, -54), 2.0, Color("f6c90e"))
+	return 58.0
+
+
+static func _th_treasure() -> float:
+	box(0.25, 0.3, 0.75, 0.7, 0, 9, _d.color)
+	box(0.25, 0.3, 0.75, 0.7, 9, 13, _d.color.lightened(0.15))
+	for i in 5:
+		dot(lp(0.32 + i * 0.09, 0.5, 14 + (i % 2) * 2), 2.5, _d.accent)
+	var sp := lp(0.5, 0.5, 18)
+	dot(sp + Vector2(sin(_t * 3.0) * 6.0, -abs(cos(_t * 3.0)) * 5.0), 1.5, Color(1, 1, 0.8, 0.9))
+	return 24.0
+
+
+static func _th_cactus() -> float:
+	disc(0.5, 0.5, 0.35, 0, _d.accent)
+	var base := lp(0.5, 0.5, 0)
+	line(base, base + Vector2(0, -38), _d.color, 7.0)
+	dot(base + Vector2(0, -38), 3.5, _d.color)
+	line(base + Vector2(0, -18), base + Vector2(-9, -18), _d.color, 5.0)
+	line(base + Vector2(-9, -18), base + Vector2(-9, -30), _d.color, 5.0)
+	line(base + Vector2(0, -24), base + Vector2(8, -24), _d.color, 5.0)
+	line(base + Vector2(8, -24), base + Vector2(8, -33), _d.color, 5.0)
+	dot(base + Vector2(0, -42), 2.5, Color("fd79a8"))
+	return 46.0
+
+
+static func _th_wagon() -> float:
+	box(0.2, 0.3, _w - 0.2, 0.7, 4, 11, _d.color)
+	for a in [0.45, _w - 0.45]:
+		for b in [0.25, 0.75]:
+			dot(lp(a, b, 4), 5.0, Color("5d4037"))
+			dot(lp(a, b, 4), 2.0, Color("d7ccc8"))
+	var pts := []
+	for i in 9:
+		var f := i / 8.0
+		pts.append(lp(0.25 + f * (_w - 0.5), 0.5, 11 + sin(f * PI) * 0.0) + Vector2(0, -12 - sin(fmod(f * 4.0, 1.0) * PI) * 4.0))
+	pts.append(lp(_w - 0.25, 0.5, 11))
+	pts.append(lp(0.25, 0.5, 11))
+	poly(pts, _d.accent)
+	return 32.0
+
+
+static func _th_rocket() -> float:
+	disc(0.5, 0.5, 0.38, 0, Color("636e72"))
+	var base := lp(0.5, 0.5, 2)
+	poly([base + Vector2(-6, -6), base + Vector2(6, -6), base + Vector2(6, -44), base + Vector2(-6, -44)], _d.color)
+	poly([base + Vector2(-6, -44), base + Vector2(6, -44), base + Vector2(0, -60)], _d.accent)
+	poly([base + Vector2(-6, -18), base + Vector2(-13, -4), base + Vector2(-6, -8)], _d.accent)
+	poly([base + Vector2(6, -18), base + Vector2(13, -4), base + Vector2(6, -8)], _d.accent)
+	dot(base + Vector2(0, -32), 3.5, Color("74b9ff"))
+	dot(base + Vector2(0, -32), 2.0, Color("dfe6e9"))
+	var fl := 3.0 + sin(_t * 18.0) * 1.5
+	dot(base + Vector2(0, -3), fl, Color(1, 0.6, 0.1, 0.8))
+	return 64.0
+
+
+static func _th_planet() -> float:
+	box(0.35, 0.35, 0.65, 0.65, 0, 8, Color("2d3436"))
+	var base := lp(0.5, 0.5, 8)
+	line(base, base + Vector2(0, -12), Color("b2bec3"), 2.0)
+	var center := base + Vector2(0, -26)
+	dot(center, 11.0, _d.color)
+	dot(center + Vector2(-3, -3), 4.0, _d.color.lightened(0.25))
+	var a := _t * 0.8
+	var ringc := c(_d.accent)
+	_ci.draw_set_transform(center, 0.25, Vector2(1.0, 0.32))
+	_ci.draw_arc(Vector2.ZERO, 19.0, a, a + TAU, 32, ringc, 2.5)
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return 42.0
+
+
+static func _th_mushroom() -> float:
+	disc(0.5, 0.5, 0.35, 0, Color("6ab04c"))
+	cylinder(0.5, 0.5, 0.2, 0, 16, _d.accent)
+	var base := lp(0.5, 0.5, 0)
+	_ci.draw_rect(Rect2(base + Vector2(-3, -10), Vector2(6, 10)), c(Color("8d6e4a")))
+	dot(base + Vector2(5, -12), 2.0, Color("feca57"))
+	var top := base + Vector2(0, -22)
+	_ci.draw_set_transform(top, 0.0, Vector2(1.0, 0.6))
+	_ci.draw_circle(Vector2.ZERO, 17.0, c(_d.color))
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	for s in [[-8.0, -4.0], [6.0, -6.0], [0.0, 1.0], [10.0, 1.0], [-11.0, 2.0]]:
+		dot(top + Vector2(s[0], s[1]), 2.2, Color.WHITE)
+	return 34.0
+
+
+static func _th_tower() -> float:
+	cylinder(0.5, 0.5, 0.3, 0, 40, _d.color)
+	var base := lp(0.5, 0.5, 40)
+	poly([base + Vector2(-11, 2), base + Vector2(11, 2), base + Vector2(0, -26)], _d.accent)
+	line(base + Vector2(0, -26), base + Vector2(0, -34), Color("2d3436"), 1.2)
+	poly([base + Vector2(0, -34), base + Vector2(8, -32 + sin(_t * 5.0)), base + Vector2(0, -30)], Color("fd79a8"))
+	var win := lp(0.5, 0.8, 26)
+	dot(win, 3.0, Color("ffeaa7"))
+	return 76.0

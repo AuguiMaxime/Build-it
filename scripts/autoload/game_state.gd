@@ -31,7 +31,37 @@ const EXPENSE_LABELS := {
 	"ameliorations": "Améliorations",
 	"terrain": "Terrains",
 	"animaux": "Animaux et nourriture",
+	"marketing": "Marketing",
+	"emprunt": "Remboursement d'emprunt",
+	"recherche": "Recherche",
 }
+
+## Campagnes de marketing : prix, durée (jours), affluence en plus, popularité visée en plus
+const MARKETING := {
+	"affiches": {"label": "Affiches en ville", "icon": "\ue8d2", "cost": 600, "days": 5, "traffic": 0.15, "pop": 2.0,
+		"desc": "Des affiches dans les villes voisines."},
+	"radio": {"label": "Spots radio", "icon": "\ue03e", "cost": 1800, "days": 5, "traffic": 0.3, "pop": 4.0,
+		"desc": "Une semaine de pubs sur les radios locales."},
+	"reseaux": {"label": "Réseaux sociaux", "icon": "\ue80d", "cost": 3500, "days": 7, "traffic": 0.4, "pop": 6.0,
+		"desc": "Des vidéos sponsorisées qui font le buzz."},
+	"tele": {"label": "Pub à la télé", "icon": "\ue333", "cost": 9000, "days": 7, "traffic": 0.7, "pop": 10.0,
+		"desc": "Votre parc au journal de 20 h : succès garanti."},
+	"gratuit": {"label": "Entrée gratuite", "icon": "\ue54e", "cost": 0, "days": 3, "traffic": 0.9, "pop": 5.0,
+		"desc": "3 jours d'entrée offerte : foule assurée, mais pas de recettes d'entrée."},
+}
+## Recherche : budget quotidien par niveau, et ce sur quoi elle porte
+const RESEARCH_BUDGETS := [0, 150, 400, 900]
+const RESEARCH_FOCUS := {
+	"attractions": {"label": "Attractions", "cats": [BuildingData.Category.FAMILY, BuildingData.Category.THRILL]},
+	"commerces": {"label": "Commerces", "cats": [BuildingData.Category.FOOD, BuildingData.Category.DRINK, BuildingData.Category.SHOP, BuildingData.Category.SERVICE]},
+	"zoo": {"label": "Zoo", "cats": [BuildingData.Category.ZOO]},
+	"decor": {"label": "Décor", "cats": [BuildingData.Category.DECOR]},
+}
+signal research_discovered(name: String)
+
+## Emprunt : on rembourse 115 % sur 30 jours
+const LOAN_RATE := 1.15
+const LOAN_DAYS := 30
 ## Plaintes des visiteurs (clé -> libellé)
 const COMPLAINT_LABELS := {
 	"faim": "J'ai faim",
@@ -47,6 +77,10 @@ const COMPLAINT_LABELS := {
 	"pluie": "Il pleut, rien n'est couvert",
 	"entree": "L'entrée est trop chère",
 	"rien_achete": "Rien d'intéressant à acheter",
+	"malade": "J'ai été malade dans un manège",
+	"intense": "Les attractions sont trop intenses",
+	"gentillet": "Les attractions sont trop gentillettes",
+	"vandalisme": "Des bancs et poubelles sont cassés",
 }
 
 var money: int = START_MONEY
@@ -59,6 +93,11 @@ var visitors_in_park: int = 0
 var visitors_total: int = 0
 ## Moyenne glissante du bonheur des visiteurs qui repartent (0..100)
 var avg_happiness: float = 50.0
+## Bac à sable : l'argent ne manque jamais (remis à niveau chaque jour)
+var unlimited := false
+const UNLIMITED_MONEY := 9_999_999
+## Prix annuels reçus : [{day, key}]
+var awards: Array = []
 
 ## Jauges du parc, recalculées par le monde (voir ParkRatings)
 var ratings: Dictionary = {}
@@ -87,6 +126,18 @@ var review_recent: float = 0.0
 var _day_timer: float = 0.0
 ## Jours consécutifs terminés avec une caisse négative
 var days_in_red: int = 0
+## Historique jour par jour (60 derniers) : {day, income, costs, profit, money, visitors, pop}
+var history: Array = []
+var _visitors_at_dawn: int = 0
+## Campagnes en cours : [{id, days}]
+var campaigns: Array = []
+## Emprunt : reste à rembourser et mensualité quotidienne
+var loan: int = 0
+var loan_daily: int = 0
+var research_level: int = 0
+var research_points: int = 0
+var research_focus: String = "attractions"
+var research_count: int = 0
 signal bankrupt
 ## false dans le menu : le temps ne s'écoule pas
 var active := false
@@ -117,7 +168,7 @@ const SAVED_FIELDS := [
 	"money", "popularity", "entry_fee", "day", "visitors_total", "avg_happiness",
 	"income_today", "expense_today", "income_yesterday", "expense_yesterday",
 	"complaints", "_day_timer", "auto_hire", "auto_repair", "reviews", "review_count", "review_sum", "review_recent",
-	"weather", "start_weekday", "days_in_red",
+	"weather", "start_weekday", "days_in_red", "history", "_visitors_at_dawn", "campaigns", "loan", "loan_daily", "research_level", "research_points", "research_focus", "research_count", "awards",
 ]
 
 
@@ -129,6 +180,8 @@ func reset() -> void:
 	visitors_in_park = 0
 	visitors_total = 0
 	avg_happiness = 50.0
+	awards = []
+	unlimited = false
 	ratings = {}
 	advice = []
 	ride_appeal = 0.0
@@ -146,6 +199,15 @@ func reset() -> void:
 	review_recent = 0.0
 	_day_timer = 0.0
 	mods = {}
+	history = []
+	_visitors_at_dawn = 0
+	campaigns = []
+	loan = 0
+	loan_daily = 0
+	research_level = 0
+	research_points = 0
+	research_focus = "attractions"
+	research_count = 0
 	event_traffic = 1.0
 	days_in_red = 0
 	start_weekday = 0
@@ -187,6 +249,7 @@ func weather_info() -> Dictionary:
 ## Multiplicateur d'affluence : jour de la semaine, météo, bonus de mission.
 func traffic_factor() -> float:
 	var f: float = WEEKDAY_TRAFFIC[weekday()] * weather_info().visitors * float(mod("visitors", 1.0)) * event_traffic
+	f *= 1.0 + campaign_traffic()
 	if is_weekend():
 		f *= float(mod("weekend", 1.0))
 	return f
@@ -258,7 +321,7 @@ func _process(delta: float) -> void:
 
 
 func popularity_target() -> float:
-	var t := ParkRatings.popularity_from(ratings)
+	var t := ParkRatings.popularity_from(ratings) + campaign_pop()
 	# Un prix d'entrée au-dessus du "juste prix" abîme la réputation.
 	t -= maxf(0.0, entry_fee - fair_entry_fee()) * 1.5
 	return clampf(t, 0.0, 100.0)
@@ -282,11 +345,11 @@ func day_progress() -> float:
 
 
 func can_afford(amount: int) -> bool:
-	return money >= amount
+	return unlimited or money >= amount
 
 
 func spend(amount: int, category := "construction") -> bool:
-	if amount > money:
+	if amount > money and not unlimited:
 		notify.emit("Pas assez d'argent !")
 		Sfx.play("error", -4.0, 0.3)
 		return false
@@ -406,6 +469,20 @@ func visitor_left(happiness: float) -> void:
 
 
 func _end_day() -> void:
+	# Historique de la journée qui se termine
+	var inc := total(income_today) - int(income_today.get("reventes", 0))
+	var run := 0
+	for k in ["entretien", "salaires", "animaux", "emprunt", "marketing", "recherche"]:
+		run += int(expense_today.get(k, 0))
+	history.append({"day": day, "income": inc, "costs": run, "profit": inc - run, "money": money,
+		"visitors": visitors_total - _visitors_at_dawn, "pop": int(popularity)})
+	if history.size() > 60:
+		history.pop_front()
+	_visitors_at_dawn = visitors_total
+	# Campagnes : un jour de moins
+	for c in campaigns:
+		c.days = int(c.days) - 1
+	campaigns = campaigns.filter(func(c): return int(c.days) > 0)
 	income_yesterday = income_today
 	expense_yesterday = expense_today
 	income_today = {}
@@ -416,6 +493,12 @@ func _end_day() -> void:
 	day += 1
 	_roll_weather()
 	day_passed.emit(day)
+	_pay_loan()
+	_do_research()
+	if unlimited:
+		money = maxi(money, UNLIMITED_MONEY)
+		days_in_red = 0
+		return
 	# Les dépenses du jour (entretien, salaires...) viennent d'être payées
 	if money < 0:
 		days_in_red += 1
@@ -428,3 +511,154 @@ func _end_day() -> void:
 	var net := net_yesterday()
 	var info := weather_info()
 	notify.emit("%s, jour %d (%s) — bilan d'hier : %s%d $" % [weekday_name(), day, info.label.to_lower(), "+" if net >= 0 else "", net])
+
+
+
+# --- Marketing -------------------------------------------------------------------------
+
+func campaign_active(id: String) -> int:
+	for c in campaigns:
+		if c.id == id:
+			return int(c.days)
+	return 0
+
+
+func campaign_traffic() -> float:
+	var t := 0.0
+	for c in campaigns:
+		t += float(MARKETING[c.id].traffic)
+	return t
+
+
+func campaign_pop() -> float:
+	var p := 0.0
+	for c in campaigns:
+		p += float(MARKETING[c.id].pop)
+	return p
+
+
+func start_campaign(id: String) -> bool:
+	if campaign_active(id) > 0:
+		notify.emit("Cette campagne est déjà en cours")
+		return false
+	var m: Dictionary = MARKETING[id]
+	if int(m.cost) > 0 and not spend(int(m.cost), "marketing"):
+		return false
+	campaigns.append({"id": id, "days": int(m.days)})
+	notify.emit("Campagne lancée : %s (%d jours)" % [m.label, int(m.days)])
+	stats_changed.emit()
+	return true
+
+
+## Prix d'entrée réellement payé (0 pendant une campagne « entrée gratuite »)
+func effective_entry_fee() -> int:
+	return 0 if campaign_active("gratuit") > 0 else entry_fee
+
+
+# --- Emprunt ----------------------------------------------------------------------------
+
+## Montant empruntable : selon la valeur du parc, moins ce qu'on doit déjà
+func max_loan(park_value: int) -> int:
+	var cap := 10000 + int(park_value * 0.5)
+	return maxi(0, int((cap - loan / LOAN_RATE) / 1000.0) * 1000)
+
+
+func take_loan(amount: int, park_value: int) -> bool:
+	if amount <= 0 or amount > max_loan(park_value):
+		notify.emit("La banque refuse : parc pas assez solide pour ce montant")
+		return false
+	money += amount
+	money_changed.emit(money)
+	loan += int(amount * LOAN_RATE)
+	loan_daily = int(ceil(loan / float(LOAN_DAYS)))
+	notify.emit("Emprunt accordé : +%s, à rembourser %s par jour" % [UiTheme.money(amount), UiTheme.money(loan_daily)])
+	stats_changed.emit()
+	return true
+
+
+## Rembourse tout ce qui reste d'un coup
+func repay_loan() -> bool:
+	if loan <= 0:
+		return false
+	if not spend(loan, "emprunt"):
+		return false
+	loan = 0
+	loan_daily = 0
+	notify.emit("Emprunt remboursé !")
+	stats_changed.emit()
+	return true
+
+
+func _pay_loan() -> void:
+	if loan <= 0:
+		return
+	var pay := mini(loan_daily, loan)
+	charge(pay, "emprunt")
+	loan -= pay
+	if loan <= 0:
+		loan = 0
+		loan_daily = 0
+		notify.emit("Dernière échéance payée : emprunt terminé")
+
+
+
+# --- Recherche ---------------------------------------------------------------------------
+
+func research_cost() -> int:
+	return 1500 + 700 * research_count
+
+
+## Ce qui reste à découvrir pour le domaine choisi : ids de bâtiments ou "animal_<id>"
+func research_candidates(focus: String) -> Array:
+	var out := []
+	var cats: Array = RESEARCH_FOCUS[focus].cats
+	for d in Catalog.all():
+		if cats.has(d.category) and not Progress.is_unlocked(d):
+			out.append(String(d.id))
+	if focus == "zoo":
+		for a in Animals.ORDER:
+			if not Progress.is_animal_unlocked(a):
+				out.append("animal_" + String(a))
+	return out
+
+
+func set_research(level: int, focus: String) -> void:
+	research_level = clampi(level, 0, RESEARCH_BUDGETS.size() - 1)
+	research_focus = focus
+	stats_changed.emit()
+
+
+func _do_research() -> void:
+	var budget: int = RESEARCH_BUDGETS[research_level]
+	if budget <= 0 or money < 0:
+		return
+	var cands := research_candidates(research_focus)
+	if cands.is_empty():
+		return
+	charge(budget, "recherche")
+	research_points += budget
+	if research_points < research_cost():
+		return
+	research_points -= research_cost()
+	research_count += 1
+	# On découvre de préférence ce qui est le moins cher (progression régulière)
+	cands.sort_custom(func(a, b): return _cand_cost(a) < _cand_cost(b))
+	var pick: String = cands[randi() % mini(3, cands.size())]
+	Progress.unlock(StringName(pick))
+	var nm := _cand_name(pick)
+	notify.emit("Découverte de la recherche : %s !" % nm)
+	research_discovered.emit(nm)
+
+
+func _cand_cost(id: String) -> int:
+	if id.begins_with("animal_"):
+		return int(Animals.info(StringName(id.trim_prefix("animal_"))).price)
+	var d := Catalog.get_by_id(StringName(id))
+	return d.cost if d else 0
+
+
+func _cand_name(id: String) -> String:
+	if id.begins_with("animal_"):
+		return Animals.info(StringName(id.trim_prefix("animal_"))).name
+	var d := Catalog.get_by_id(StringName(id))
+	return d.display_name if d else id

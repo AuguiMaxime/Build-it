@@ -150,6 +150,9 @@ static func compute(world: IsoWorld) -> Dictionary:
 		advice.append({"gauge": "clean", "text": "%d %% des allées n'ont pas de poubelle à proximité." % int(100 - bin_cov * 100)})
 	if GameState.cleanliness < 70.0:
 		advice.append({"gauge": "clean", "text": "Le parc est sale : embauchez des agents d'entretien."})
+	var vand := world.vandalized_count()
+	if vand > 0:
+		advice.append({"gauge": "beauty", "text": "%d objet(s) vandalisé(s) : un mécanicien les répare, des agents de sécurité dissuadent les casseurs." % vand})
 	if values.beauty < OK:
 		advice.append({"gauge": "beauty", "text": "Parc trop nu : plantez ~%d arbres ou fleurs." % maxi(1, ceili((n_paths * 2.0 - decor) / 5.0))})
 	if values.variety < OK and not ride_ids.is_empty():

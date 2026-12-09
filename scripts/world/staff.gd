@@ -4,8 +4,10 @@ extends Node2D
 ## - Agent d'entretien : ramasse les déchets.
 ## - Mécanicien : répare les pannes, puis entretient les attractions usées.
 ## - Soigneur : nourrit les animaux du zoo.
+## - Agent de sécurité : patrouille ; aucun visiteur n'ose casser quoi que ce soit près de lui.
+## - Animateur (mascotte) : va divertir les files d'attente les plus longues.
 
-enum Role { CLEANER, MECHANIC, KEEPER }
+enum Role { CLEANER, MECHANIC, KEEPER, SECURITY, ENTERTAINER }
 enum State { IDLE, WALKING, WORKING }
 
 const SPEED := 50.0
@@ -40,6 +42,8 @@ static func role_key(r: Role) -> String:
 	match r:
 		Role.CLEANER: return "cleaner"
 		Role.KEEPER: return "keeper"
+		Role.SECURITY: return "security"
+		Role.ENTERTAINER: return "entertainer"
 	return "mechanic"
 
 
@@ -87,7 +91,33 @@ func _find_job() -> void:
 	match role:
 		Role.CLEANER: _find_litter()
 		Role.KEEPER: _find_feeding()
+		Role.SECURITY: _wander(9)
+		Role.ENTERTAINER: _find_queue()
 		_: _find_repair()
+
+
+## L'animateur rejoint la file d'attente la plus longue
+func _find_queue() -> void:
+	var best: Building = null
+	var best_q := 2
+	for b in world.buildings:
+		if b.queue.size() > best_q and b.data.is_ride():
+			best = b
+			best_q = b.queue.size()
+	if best == null:
+		_wander(6)
+		return
+	var acc := world.access_cells(best)
+	if acc.is_empty():
+		_wander(6)
+		return
+	var p := world.find_path(cell, acc[0])
+	if p.size() < 2:
+		state = State.WORKING
+		_work_left = 6.0
+		return
+	_job_cell = Vector2i(-1, -1)
+	_go(p)
 
 
 func _find_feeding() -> void:
@@ -140,10 +170,12 @@ func _find_repair() -> void:
 	var best: Building = null
 	var best_prio := -1.0
 	for b in world.buildings:
-		if not b.can_break() or b.mechanic_assigned:
+		if (not b.can_break() and not b.vandalized) or b.mechanic_assigned:
 			continue
 		var prio := -1.0
-		if b.broken:
+		if b.vandalized:
+			prio = 500.0 - (b.origin - cell).length()
+		elif b.broken:
 			prio = 1000.0 - (b.origin - cell).length()
 		elif b.condition < INSPECT_BELOW and not b.running:
 			prio = 100.0 - b.condition
@@ -165,11 +197,11 @@ func _find_repair() -> void:
 	_go(_path)
 
 
-func _wander() -> void:
+func _wander(radius := 4) -> void:
 	# Petite balade aléatoire sur les chemins proches
 	var options: Array[Vector2i] = []
-	for dx in range(-4, 5):
-		for dy in range(-4, 5):
+	for dx in range(-radius, radius + 1):
+		for dy in range(-radius, radius + 1):
 			var c := cell + Vector2i(dx, dy)
 			if world.is_walkable(c):
 				options.append(c)
@@ -205,6 +237,10 @@ func _start_work() -> void:
 			_work_left = FEED_TIME
 		else:
 			state = State.IDLE
+	elif role == Role.SECURITY or role == Role.ENTERTAINER:
+		# Pause pour surveiller / faire le spectacle
+		state = State.WORKING
+		_work_left = 6.0 if role == Role.ENTERTAINER else 2.5
 	else:
 		if is_instance_valid(_job_building):
 			state = State.WORKING
@@ -247,7 +283,11 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
-	var col := Color("0984e3") if role == Role.CLEANER else (Color("6ab04c") if role == Role.KEEPER else Color("d63031"))
+	if role == Role.ENTERTAINER:
+		_draw_mascot()
+		return
+	var col: Color = {Role.CLEANER: Color("0984e3"), Role.KEEPER: Color("6ab04c"), Role.MECHANIC: Color("d63031"),
+		Role.SECURITY: Color("2d3436")}[role]
 	draw_circle(Vector2(0, 0), 3.5, Color(0, 0, 0, 0.3))
 	draw_rect(Rect2(-3, -12, 6, 9), col)
 	draw_circle(Vector2(0, -15), 3.2, Color("f5cba7"))
@@ -256,3 +296,26 @@ func _draw() -> void:
 	if state == State.WORKING:
 		var t := Time.get_ticks_msec() / 120.0
 		draw_line(Vector2(4, -8), Vector2(4 + cos(t) * 5, -8 + sin(t) * 3), Color.WHITE, 1.5)
+
+
+
+## Animateur : une grosse mascotte ours qui se dandine
+func _draw_mascot() -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	var bob := absf(sin(t * (8.0 if state == State.WORKING else 4.0))) * 2.0
+	draw_circle(Vector2(0, 0), 5.0, Color(0, 0, 0, 0.3))
+	var fur := Color("d68a3c")
+	draw_circle(Vector2(0, -9 - bob), 6.0, fur)
+	draw_circle(Vector2(0, -19 - bob), 5.5, fur)
+	draw_circle(Vector2(-4.5, -23.5 - bob), 2.2, fur)
+	draw_circle(Vector2(4.5, -23.5 - bob), 2.2, fur)
+	draw_circle(Vector2(0, -17.5 - bob), 2.4, Color("f5d6a8"))
+	draw_circle(Vector2(-2, -20 - bob), 0.9, Color.BLACK)
+	draw_circle(Vector2(2, -20 - bob), 0.9, Color.BLACK)
+	draw_circle(Vector2(0, -9 - bob), 3.5, Color("ff7675"))
+	if state == State.WORKING:
+		# Ballons qui flottent pendant le spectacle
+		for i in 3:
+			var p := Vector2(-6 + i * 6, -32 - bob - sin(t * 3.0 + i) * 2.0)
+			draw_line(Vector2(0, -14 - bob), p, Color(1, 1, 1, 0.6), 1.0)
+			draw_circle(p, 2.5, [Color("ff7675"), Color("74b9ff"), Color("feca57")][i])

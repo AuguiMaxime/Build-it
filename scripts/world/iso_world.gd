@@ -37,6 +37,9 @@ const FEED_DECAY := 1.1 ## nourriture perdue par seconde de jeu (≈ 1,5 jour sa
 var entrance_cell := Vector2i(MAP_SIZE.x / 2, MAP_SIZE.y - 1)
 var buildings: Array[Building] = []
 var staff: Array[Staff] = []
+var _staff_cache_timer := 0.0
+var _security_cells: Array[Vector2i] = []
+var _entertainer_cells: Array[Vector2i] = []
 
 var ground: TileMapLayer
 ## Conteneur trié en Y : bâtiments + visiteurs se masquent correctement.
@@ -139,6 +142,7 @@ func _ready() -> void:
 		_set_walkable(entrance_cell + Vector2i(0, -i), TILE_PATH)
 
 	GameState.day_passed.connect(_on_day_passed)
+	buildings_changed.connect(update_themes)
 	buildings_changed.connect(update_ratings)
 	update_ratings()
 
@@ -152,6 +156,16 @@ func _process(delta: float) -> void:
 	if _auto_timer <= 0.0:
 		_auto_timer = 3.0
 		_auto_manage(3.0)
+	_staff_cache_timer -= delta
+	if _staff_cache_timer <= 0.0:
+		_staff_cache_timer = 1.0
+		_security_cells.clear()
+		_entertainer_cells.clear()
+		for st in staff:
+			if st.role == Staff.Role.SECURITY:
+				_security_cells.append(st.cell)
+			elif st.role == Staff.Role.ENTERTAINER:
+				_entertainer_cells.append(st.cell)
 	_zoo_timer -= delta
 	if _zoo_timer <= 0.0:
 		_zoo_timer = 1.0
@@ -566,6 +580,19 @@ func _try_spawn_visitor() -> void:
 	spawn_visitor()
 
 
+## Visiteur le plus proche d'un point (pour l'inspecter au toucher), ou null
+func visitor_near(world_pos: Vector2, radius := 16.0) -> Visitor:
+	var best: Visitor = null
+	var best_d := radius
+	for n in objects.get_children():
+		if n is Visitor and n.visible:
+			var d: float = (n.position + Vector2(0, -9)).distance_to(world_pos)
+			if d < best_d:
+				best_d = d
+				best = n
+	return best
+
+
 ## Fait entrer un visiteur (force : même si le parc est plein, ex. car scolaire)
 func spawn_visitor(force := false) -> void:
 	if not force and GameState.visitors_in_park >= max_visitors():
@@ -574,7 +601,7 @@ func spawn_visitor(force := false) -> void:
 	v.setup(self, entrance_cell)
 	objects.add_child(v)
 	GameState.visitor_entered()
-	GameState.earn(GameState.entry_fee, "entrees")
+	GameState.earn(GameState.effective_entry_fee(), "entrees")
 
 
 func _on_day_passed(_day: int) -> void:
@@ -617,6 +644,7 @@ func _auto_manage(dt: float) -> void:
 		var want_mech := ceili(rides / 5.0)
 		var want_clean := ceili(path_cells().size() / 45.0) if trash_shops > 0 else 0
 		var want_keep := ceili(enclosure_count(true) / 4.0)
+		var want_sec := floori(path_cells().size() / 120.0)
 		if staff_count(Staff.Role.KEEPER) < want_keep and GameState.money > 300:
 			hire(Staff.Role.KEEPER)
 			GameState.notify.emit("Soigneur embauché automatiquement")
@@ -626,6 +654,9 @@ func _auto_manage(dt: float) -> void:
 		elif staff_count(Staff.Role.CLEANER) < want_clean and GameState.money > 300:
 			hire(Staff.Role.CLEANER)
 			GameState.notify.emit("Agent d'entretien embauché automatiquement")
+		elif staff_count(Staff.Role.SECURITY) < want_sec and GameState.money > 600:
+			hire(Staff.Role.SECURITY)
+			GameState.notify.emit("Agent de sécurité embauché automatiquement")
 	for b in _broken_since.keys():
 		if not is_instance_valid(b) or not b.broken:
 			_broken_since.erase(b)
@@ -790,6 +821,14 @@ func _draw_water() -> void:
 # --- Zoo --------------------------------------------------------------------------------
 
 ## Enclos qui contiennent des animaux
+## Valeur totale du parc (sert à la banque)
+func park_value() -> int:
+	var v := 0
+	for b in buildings:
+		v += b.total_invested()
+	return v
+
+
 func enclosure_count(needing_food := false) -> int:
 	var n := 0
 	for b in buildings:
@@ -1025,7 +1064,7 @@ func unclaim_litter(cell: Vector2i) -> void:
 func bin_near(cell: Vector2i) -> bool:
 	for b in buildings:
 		var r := b.data.bin_radius
-		if r <= 0:
+		if r <= 0 or b.vandalized:
 			continue
 		var o := b.origin
 		if cell.x >= o.x - r and cell.x <= o.x + r and cell.y >= o.y - r and cell.y <= o.y + r:
@@ -1094,3 +1133,73 @@ func restore_litter(arr: Array) -> void:
 		if is_walkable(c):
 			_litter[c] = clampi(int(e[2]), 1, MAX_LITTER)
 	_update_cleanliness()
+
+
+
+## Un agent de sécurité patrouille-t-il à moins de `radius` cases ?
+func security_near(c: Vector2i, radius := 6) -> bool:
+	for p in _security_cells:
+		if absi(p.x - c.x) <= radius and absi(p.y - c.y) <= radius:
+			return true
+	return false
+
+
+## Une mascotte divertit-elle cette zone ?
+func entertainer_near(c: Vector2i, radius := 4) -> bool:
+	for p in _entertainer_cells:
+		if absi(p.x - c.x) <= radius and absi(p.y - c.y) <= radius:
+			return true
+	return false
+
+
+## Objet cassable le plus proche d'une case (pour le vandalisme)
+func vandal_target(c: Vector2i, radius := 2) -> Building:
+	for b in buildings:
+		if b.can_vandalize() and absi(b.origin.x - c.x) <= radius and absi(b.origin.y - c.y) <= radius:
+			return b
+	return null
+
+
+func vandalized_count() -> int:
+	var n := 0
+	for b in buildings:
+		if b.vandalized:
+			n += 1
+	return n
+
+
+## Bien-être moyen des enclos peuplés
+func avg_welfare() -> float:
+	var s := 0.0
+	var n := 0
+	for b in buildings:
+		if b.data.is_enclosure() and not b.animals.is_empty():
+			s += b.welfare
+			n += 1
+	return s / n if n > 0 else 0.0
+
+
+
+## Zones à thème : chaque décor du même thème à moins de 4 cases d'une attraction = +10 % (max +30 %)
+func update_themes() -> void:
+	var themed: Array[Building] = []
+	for b in buildings:
+		if b.data.theme != &"" and not b.vandalized:
+			themed.append(b)
+	for b in buildings:
+		if not b.data.is_ride():
+			continue
+		var counts := {}
+		var lo := b.origin - Vector2i(4, 4)
+		var hi := b.origin + b.data.size + Vector2i(3, 3)
+		for d in themed:
+			if d.origin.x >= lo.x and d.origin.x <= hi.x and d.origin.y >= lo.y and d.origin.y <= hi.y:
+				counts[d.data.theme] = int(counts.get(d.data.theme, 0)) + 1
+		var best: StringName = &""
+		var n := 0
+		for k in counts:
+			if counts[k] > n:
+				n = counts[k]
+				best = k
+		b.theme_name = best
+		b.theme_bonus = minf(0.3, 0.1 * n)

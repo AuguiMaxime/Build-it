@@ -56,6 +56,16 @@ var _animal_cards: Dictionary = {} ## id d'espèce -> {button, price, lock}
 ## Animal choisi dans la barre : le prochain enclos touché le reçoit
 var _pending_animal: StringName = &""
 var _zoo_box: VBoxContainer
+## Visiteur inspecté
+var _vis_panel: PanelContainer
+var _vis: Visitor
+var _vis_name: Label
+var _vis_sub: Label
+var _vis_state: Label
+var _vis_cash: Label
+var _vis_bars: Dictionary = {}
+var _vis_thoughts: VBoxContainer
+var _vis_follow: Button
 var _info_scroll: ScrollContainer
 var _info_content: VBoxContainer
 var _category: BuildingData.Category = BuildingData.Category.FAMILY
@@ -105,6 +115,16 @@ var _staff_counts: Dictionary = {} ## Role -> Label
 var _dash: Control ## fond assombri + panneau central
 var _dash_tabs: Dictionary = {} ## nom -> Button
 var _dash_pages: Dictionary = {} ## nom -> Control
+var _charts: Dictionary = {}
+var _mk_cards: Dictionary = {} ## id -> {button, card}
+var _mk_active: Label
+var _bank_status: Label
+var _bank_buttons: Array = []
+var _bank_repay: Button
+var _rs_levels: Array = []
+var _rs_focus: Dictionary = {}
+var _rs_bar: ProgressBar
+var _rs_status: Label
 var _dash_stars: Label
 var _dash_pop: Label
 var _gauge_rows: Dictionary = {} ## clé -> {bar, fill, value, icon}
@@ -145,6 +165,7 @@ func setup(w: IsoWorld, c: BuildController) -> void:
 	_build_ui()
 	controller.mode_changed.connect(_on_mode_changed)
 	controller.building_selected.connect(show_building)
+	controller.visitor_selected.connect(show_visitor)
 	controller.ghost_changed.connect(_on_ghost_changed)
 	controller.undo_changed.connect(_on_undo_changed)
 	GameState.notify.connect(_show_toast)
@@ -192,6 +213,7 @@ func _process(_delta: float) -> void:
 	if _refresh <= 0.0:
 		_refresh = 0.25
 		_update_stats()
+		_refresh_visitor()
 	_layout_bottom_overlays()
 	if _toast_time > 0.0:
 		_toast_time -= real
@@ -217,6 +239,7 @@ func _build_ui() -> void:
 	_build_top()
 	_build_bottom()
 	_build_info_panel()
+	_build_visitor_panel()
 	_build_staff_panel()
 	_build_menu()
 	_build_dashboard()
@@ -681,7 +704,7 @@ func _build_staff_panel() -> void:
 	_staff_panel = _side_panel(box, Control.PRESET_CENTER_RIGHT, 340)
 	_panel_title(box, UiTheme.I_STAFF, "Personnel")
 	box.add_child(_wrap_label("Le personnel circule sur les allées. Salaires payés chaque jour.", 14, UiTheme.MUTED))
-	for role in [Staff.Role.CLEANER, Staff.Role.MECHANIC, Staff.Role.KEEPER]:
+	for role in [Staff.Role.CLEANER, Staff.Role.MECHANIC, Staff.Role.KEEPER, Staff.Role.SECURITY, Staff.Role.ENTERTAINER]:
 		var r: Staff.Role = role
 		var info: Dictionary = Catalog.STAFF[Staff.role_key(r)]
 		var card := PanelContainer.new()
@@ -690,7 +713,8 @@ func _build_staff_panel() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		card.add_child(row)
-		var role_col: Color = {Staff.Role.CLEANER: Color("0984e3"), Staff.Role.MECHANIC: Color("ff7675"), Staff.Role.KEEPER: Color("6ab04c")}[r]
+		var role_col: Color = {Staff.Role.CLEANER: Color("0984e3"), Staff.Role.MECHANIC: Color("ff7675"), Staff.Role.KEEPER: Color("6ab04c"),
+			Staff.Role.SECURITY: Color("a4b0be"), Staff.Role.ENTERTAINER: Color("e17055")}[r]
 		row.add_child(UiTheme.icon(info.icon, 30, role_col))
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -794,16 +818,22 @@ func _build_dashboard() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(spacer)
-	for t in [["gauges", "", "Jauges"], ["finances", UiTheme.I_MONEY, "Finances"], ["reviews", "", "Avis"]]:
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "", 24)
+	close.pressed.connect(func() -> void: _open_panel(null))
+	head.add_child(close)
+	# Onglets sur leur propre rangée (défilante sur petit écran)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	col.add_child(ScrollStrip.new(tabs, 46, false))
+	for t in [["gauges", (ParkRatings.GAUGES.values()[0] as Dictionary).icon, "Jauges"], ["finances", UiTheme.I_MONEY, "Finances"],
+			["charts", "\ue6e1", "Graphiques"], ["reviews", UiTheme.I_STAR, "Avis"], ["marketing", "\ue8d2", "Marketing"],
+			["bank", "\ue84f", "Banque"], ["research", "\uea4b", "Recherche"]]:
 		var page: String = t[0]
 		var b := UiTheme.icon_button(t[1], t[2], 20)
 		b.toggle_mode = true
 		b.pressed.connect(func() -> void: _show_dash_page(page))
-		head.add_child(b)
+		tabs.add_child(b)
 		_dash_tabs[page] = b
-	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "", 24)
-	close.pressed.connect(func() -> void: _open_panel(null))
-	head.add_child(close)
 
 	var pages := Control.new()
 	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -884,6 +914,7 @@ func _build_dashboard() -> void:
 	rp.add_theme_constant_override("separation", 18)
 	pages.add_child(rp)
 	_dash_pages["reviews"] = rp
+	_build_extra_pages(pages)
 	var rleft := VBoxContainer.new()
 	rleft.custom_minimum_size.x = 330
 	rleft.add_theme_constant_override("separation", 6)
@@ -1175,6 +1206,11 @@ func _show_detail(d: BuildingData) -> void:
 	if eff != "":
 		lines.append(eff)
 	lines.append("Coût %s · entretien %d $/jour" % [UiTheme.money(d.cost), d.upkeep])
+	if d.intensity > 0.0:
+		lines.append("Plaisir %s/10 · Intensité %s/10 · Nausée %s/10" % [_n10(d.excitement), _n10(d.intensity), _n10(d.nausea)])
+		lines.append("Familles ≤ 5, seniors ≤ 3,5, ados : 4 à 10")
+	if d.theme != &"":
+		lines.append("Thème %s : +10 %% d'attrait aux attractions à moins de 4 cases (max +30 %%)" % Catalog.THEME_NAMES[d.theme])
 	if d.is_enclosure():
 		lines.append("Construisez l'enclos, choisissez son sol puis achetez des animaux (onglet Zoo).")
 	if not Progress.is_unlocked(d):
@@ -1215,6 +1251,7 @@ func show_building(b: Building) -> void:
 		return
 	if _pending_animal != &"" and b.data.is_enclosure():
 		world.add_animal(b, _pending_animal)
+	_clear_visitor()
 	_open_panel(_info)
 	_selected = b
 	b.selected = true
@@ -1271,6 +1308,13 @@ func _refresh_info() -> void:
 				_info_line(UiTheme.I_CLOSE, prob, UiTheme.BAD)
 		if d.is_ride() and not (d.is_enclosure() and b.animals.is_empty()):
 			_info_line("", "Divertissement +%d (gratuit)" % int(b.appeal()), d.category_color())
+		if d.intensity > 0.0:
+			_info_line("\ue1b0", "Plaisir %s · Intensité %s · Nausée %s" % [_n10(d.excitement), _n10(d.intensity), _n10(d.nausea)],
+				UiTheme.BAD if d.intensity >= 7.5 else (UiTheme.ACCENT if d.intensity >= 4.5 else UiTheme.GOOD))
+		if d.is_ride() and b.theme_bonus > 0.0:
+			_info_line("\ue3ae", "Zone %s : attrait +%d %%" % [Catalog.THEME_NAMES[b.theme_name], int(b.theme_bonus * 100)], UiTheme.GOOD)
+		if b.vandalized:
+			_info_line(UiTheme.I_WARNING, "Vandalisé : un mécanicien va le réparer", UiTheme.BAD)
 		if d.sells():
 			_info_line(UiTheme.I_MONEY, "Recettes : %s" % UiTheme.money(b.total_revenue), UiTheme.MONEY)
 		var effects := "" if d.is_enclosure() else _effects_text(d)
@@ -1451,6 +1495,14 @@ func _refresh_dashboard() -> void:
 		_fee_label.add_theme_color_override("font_color", UiTheme.BAD if GameState.entry_fee > fair else UiTheme.GOOD)
 	elif _dash_pages.finances.visible:
 		_refresh_finances()
+	elif _dash_pages.charts.visible:
+		_refresh_charts()
+	elif _dash_pages.marketing.visible:
+		_refresh_marketing()
+	elif _dash_pages.bank.visible:
+		_refresh_bank()
+	elif _dash_pages.research.visible:
+		_refresh_research()
 	else:
 		_refresh_reviews()
 
@@ -1988,3 +2040,309 @@ func show_achievement(a: Dictionary) -> void:
 	tw.tween_interval(3.2)
 	tw.tween_property(p, "position:y", -p.size.y - 10, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	tw.tween_callback(p.queue_free)
+
+
+
+# =====================================================================================
+# Inspection d'un visiteur
+# =====================================================================================
+
+func _build_visitor_panel() -> void:
+	var box := VBoxContainer.new()
+	_vis_panel = _side_panel(box, Control.PRESET_TOP_RIGHT, 320)
+	_vis_panel.position.y = 66
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	box.add_child(head)
+	head.add_child(UiTheme.icon(UiTheme.I_PEOPLE, 32, UiTheme.ACCENT))
+	var tcol := VBoxContainer.new()
+	tcol.add_theme_constant_override("separation", 0)
+	tcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(tcol)
+	_vis_name = UiTheme.label("", 20, UiTheme.TEXT, true)
+	tcol.add_child(_vis_name)
+	_vis_sub = UiTheme.label("", 14, UiTheme.MUTED)
+	tcol.add_child(_vis_sub)
+	var close := UiTheme.icon_button(UiTheme.I_CLOSE, "", 22)
+	close.pressed.connect(func() -> void:
+		_clear_visitor()
+		_open_panel(null))
+	head.add_child(close)
+	_vis_state = _wrap_label("", 14, UiTheme.TEXT)
+	box.add_child(_vis_state)
+	_vis_cash = UiTheme.label("", 15, UiTheme.MONEY, true)
+	box.add_child(_vis_cash)
+	for k in [["happy", "Bonheur", UiTheme.I_HAPPY], ["hunger", "Faim", "\ue56c"], ["thirst", "Soif", "\ue544"],
+			["bladder", "Toilettes", "\ue63d"], ["fatigue", "Fatigue", "\ue53a"], ["nausea", "Nausée", "\ue7f3"]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		box.add_child(row)
+		row.add_child(UiTheme.icon(k[2], 18, UiTheme.MUTED))
+		var l := UiTheme.label(k[1], 14, UiTheme.MUTED)
+		l.custom_minimum_size.x = 80
+		row.add_child(l)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(170, 12)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("background", UiTheme.box(Color(0, 0, 0, 0.35), 6, Color.TRANSPARENT, 0, 0))
+		var fill := UiTheme.box(UiTheme.GOOD, 6, Color.TRANSPARENT, 0, 0)
+		bar.add_theme_stylebox_override("fill", fill)
+		row.add_child(bar)
+		_vis_bars[k[0]] = {"bar": bar, "fill": fill}
+	box.add_child(UiTheme.label("Ce qu'il pense", 15, UiTheme.TEXT, true))
+	_vis_thoughts = VBoxContainer.new()
+	_vis_thoughts.add_theme_constant_override("separation", 3)
+	box.add_child(_vis_thoughts)
+	_vis_follow = UiTheme.icon_button("\ue55c", "Suivre", 20)
+	_vis_follow.toggle_mode = true
+	_vis_follow.toggled.connect(func(on: bool) -> void:
+		controller.camera.follow = _vis if on and is_instance_valid(_vis) else null)
+	box.add_child(_vis_follow)
+
+
+func show_visitor(v: Visitor) -> void:
+	if is_instance_valid(_selected):
+		_selected.selected = false
+		_selected = null
+	_clear_visitor()
+	_vis = v
+	v.selected = true
+	_vis_follow.set_pressed_no_signal(false)
+	_open_panel(_vis_panel)
+	_refresh_visitor()
+
+
+func _clear_visitor() -> void:
+	if is_instance_valid(_vis):
+		_vis.selected = false
+	if controller and controller.camera and controller.camera.follow == _vis:
+		controller.camera.follow = null
+	_vis = null
+
+
+func _refresh_visitor() -> void:
+	if not _vis_panel.visible:
+		if _vis != null:
+			_clear_visitor()
+		return
+	if not is_instance_valid(_vis):
+		_vis_state.text = "Ce visiteur a quitté le parc."
+		return
+	var v := _vis
+	_vis_name.text = v.visitor_name
+	_vis_sub.text = "%s · %s" % [v.profile_label(), v.mood_text()]
+	_vis_state.text = v.state_text()
+	_vis_cash.text = "Argent : %s · Intensité supportée : %d/10" % [UiTheme.money(v.cash), int(round(v.max_intensity))]
+	var vals := {"happy": v.happiness, "hunger": v.needs.hunger, "thirst": v.needs.thirst,
+		"bladder": v.needs.bladder, "fatigue": v.needs.fatigue, "nausea": v.nausea}
+	for k in vals:
+		var val: float = vals[k]
+		_vis_bars[k].bar.value = val
+		var good: float = val if k == "happy" else 100.0 - val
+		_vis_bars[k].fill.bg_color = ParkRatings.color_for(good)
+	for c in _vis_thoughts.get_children():
+		c.queue_free()
+	if v.thoughts.is_empty():
+		_vis_thoughts.add_child(UiTheme.label("…", 14, UiTheme.MUTED))
+	for t in v.thoughts:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		row.add_child(UiTheme.icon(UiTheme.I_HAPPY if t.good else UiTheme.I_SAD, 16, UiTheme.GOOD if t.good else UiTheme.BAD))
+		var l := _wrap_label("« %s »" % t.text, 14, UiTheme.TEXT)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size.x = 230
+		row.add_child(l)
+		_vis_thoughts.add_child(row)
+
+
+
+func _n10(v: float) -> String:
+	return ("%.1f" % v).replace(".", ",").trim_suffix(",0")
+
+
+# =====================================================================================
+# Tableau de bord : graphiques, marketing, banque, recherche
+# =====================================================================================
+
+func _page_box(pages: Control, key: String) -> VBoxContainer:
+	var sc := ScrollContainer.new()
+	sc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pages.add_child(sc)
+	_dash_pages[key] = sc
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 10)
+	sc.add_child(box)
+	return box
+
+
+func _build_extra_pages(pages: Control) -> void:
+	# --- Graphiques
+	var cbox := _page_box(pages, "charts")
+	cbox.add_child(UiTheme.label("Les 30 derniers jours", 16, UiTheme.MUTED))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	cbox.add_child(grid)
+	for c in [["money", "Argent en caisse", UiTheme.MONEY, false, true], ["profit", "Bénéfice du jour (hors constructions)", UiTheme.GOOD, true, true],
+			["visitors", "Visiteurs entrés par jour", Color("74b9ff"), false, false], ["pop", "Popularité", UiTheme.ACCENT, false, false]]:
+		var ch := LineChart.new(c[1], c[2], c[3], c[4])
+		grid.add_child(ch)
+		_charts[c[0]] = ch
+
+	# --- Marketing
+	var mbox := _page_box(pages, "marketing")
+	_mk_active = _wrap_label("", 15, UiTheme.ACCENT)
+	mbox.add_child(_mk_active)
+	var mgrid := GridContainer.new()
+	mgrid.columns = 2
+	mgrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mgrid.add_theme_constant_override("h_separation", 10)
+	mgrid.add_theme_constant_override("v_separation", 10)
+	mbox.add_child(mgrid)
+	for id in GameState.MARKETING:
+		var m: Dictionary = GameState.MARKETING[id]
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.BORDER, 1, 10))
+		mgrid.add_child(card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+		row.add_child(UiTheme.icon(m.icon, 34, UiTheme.ACCENT))
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.add_theme_constant_override("separation", 2)
+		row.add_child(col)
+		col.add_child(UiTheme.label(m.label, 17, UiTheme.TEXT, true))
+		var d := _wrap_label(m.desc, 13, UiTheme.MUTED)
+		d.custom_minimum_size.x = 220
+		col.add_child(d)
+		col.add_child(UiTheme.label("Affluence +%d %% · %d jours" % [int(float(m.traffic) * 100), int(m.days)], 13, UiTheme.TEXT))
+		var mid: String = id
+		var btn := UiTheme.icon_button(UiTheme.I_PLAY, "Gratuit" if int(m.cost) == 0 else UiTheme.money(int(m.cost)), 18)
+		btn.pressed.connect(func() -> void: GameState.start_campaign(mid))
+		row.add_child(btn)
+		_mk_cards[id] = {"button": btn, "card": card}
+
+	# --- Banque
+	var bbox := _page_box(pages, "bank")
+	bbox.add_child(UiTheme.label("Emprunt bancaire", 20, UiTheme.TEXT, true))
+	bbox.add_child(_wrap_label("La banque prête selon la valeur de votre parc. Vous remboursez %d %% du montant en %d jours, prélevés chaque matin. Attention : 5 jours dans le rouge et c'est la faillite." % [int(GameState.LOAN_RATE * 100), GameState.LOAN_DAYS], 14, UiTheme.MUTED))
+	_bank_status = _wrap_label("", 16, UiTheme.TEXT)
+	bbox.add_child(_bank_status)
+	var brow := HFlowContainer.new()
+	brow.add_theme_constant_override("h_separation", 8)
+	brow.add_theme_constant_override("v_separation", 8)
+	bbox.add_child(brow)
+	for amount in [5000, 15000, 40000, 100000]:
+		var a: int = amount
+		var b := UiTheme.icon_button(UiTheme.I_ADD, "Emprunter %s" % UiTheme.money(a), 18)
+		b.pressed.connect(func() -> void:
+			if GameState.take_loan(a, world.park_value()):
+				Sfx.play("cash"))
+		brow.add_child(b)
+		_bank_buttons.append([a, b])
+	_bank_repay = UiTheme.icon_button(UiTheme.I_CHECK, "Tout rembourser", 18)
+	_bank_repay.pressed.connect(func() -> void: GameState.repay_loan())
+	bbox.add_child(_bank_repay)
+
+	# --- Recherche
+	var rbox := _page_box(pages, "research")
+	rbox.add_child(UiTheme.label("Recherche & développement", 20, UiTheme.TEXT, true))
+	rbox.add_child(_wrap_label("Un budget quotidien fait découvrir de nouveaux plans avec le temps, sans dépenser de tickets d'or. Les découvertes restent acquises pour toutes vos parties.", 14, UiTheme.MUTED))
+	rbox.add_child(UiTheme.label("Budget par jour", 15, UiTheme.TEXT, true))
+	var lrow := HBoxContainer.new()
+	lrow.add_theme_constant_override("separation", 8)
+	rbox.add_child(lrow)
+	for i in GameState.RESEARCH_BUDGETS.size():
+		var lv: int = i
+		var amount: int = GameState.RESEARCH_BUDGETS[i]
+		var b := UiTheme.icon_button("", "Arrêt" if amount == 0 else "%s/j" % UiTheme.money(amount), 18)
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: GameState.set_research(lv, GameState.research_focus))
+		lrow.add_child(b)
+		_rs_levels.append(b)
+	rbox.add_child(UiTheme.label("Domaine étudié", 15, UiTheme.TEXT, true))
+	var frow := HBoxContainer.new()
+	frow.add_theme_constant_override("separation", 8)
+	rbox.add_child(frow)
+	for key in GameState.RESEARCH_FOCUS:
+		var k: String = key
+		var b := UiTheme.icon_button("", GameState.RESEARCH_FOCUS[key].label, 18)
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: GameState.set_research(GameState.research_level, k))
+		frow.add_child(b)
+		_rs_focus[key] = b
+	_rs_bar = ProgressBar.new()
+	_rs_bar.custom_minimum_size = Vector2(400, 18)
+	_rs_bar.show_percentage = false
+	_rs_bar.add_theme_stylebox_override("background", UiTheme.box(Color(0, 0, 0, 0.35), 9, Color.TRANSPARENT, 0, 0))
+	_rs_bar.add_theme_stylebox_override("fill", UiTheme.box(Color("a29bfe"), 9, Color.TRANSPARENT, 0, 0))
+	rbox.add_child(_rs_bar)
+	_rs_status = _wrap_label("", 15, UiTheme.TEXT)
+	rbox.add_child(_rs_status)
+
+
+func _refresh_charts() -> void:
+	var h: Array = GameState.history.slice(-30)
+	var d := PackedInt32Array()
+	for e in h:
+		d.append(int(e.day))
+	for k in ["money", "profit", "visitors", "pop"]:
+		var v := PackedFloat32Array()
+		for e in h:
+			v.append(float(e.get(k, 0)))
+		_charts[k].set_data(v, d)
+
+
+func _refresh_marketing() -> void:
+	var parts: PackedStringArray = []
+	for c in GameState.campaigns:
+		parts.append("%s (%d j)" % [GameState.MARKETING[c.id].label, int(c.days)])
+	if parts.is_empty():
+		_mk_active.text = "Aucune campagne en cours."
+	else:
+		_mk_active.text = "En cours : %s · affluence +%d %%" % [", ".join(parts), int(GameState.campaign_traffic() * 100)]
+	for id in _mk_cards:
+		var left := GameState.campaign_active(id)
+		var b: Button = _mk_cards[id].button
+		b.disabled = left > 0 or GameState.money < int(GameState.MARKETING[id].cost)
+		_mk_cards[id].card.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.ACCENT if left > 0 else UiTheme.BORDER, 2 if left > 0 else 1, 10))
+
+
+func _refresh_bank() -> void:
+	var value := world.park_value()
+	var mx := GameState.max_loan(value)
+	if GameState.loan > 0:
+		_bank_status.text = "Reste à rembourser : %s · %s par jour (environ %d jours). Vous pouvez encore emprunter %s." % [
+			UiTheme.money(GameState.loan), UiTheme.money(GameState.loan_daily), ceili(GameState.loan / float(maxi(1, GameState.loan_daily))), UiTheme.money(mx)]
+	else:
+		_bank_status.text = "Aucun emprunt en cours. Valeur du parc : %s · vous pouvez emprunter jusqu'à %s." % [UiTheme.money(value), UiTheme.money(mx)]
+	for e in _bank_buttons:
+		(e[1] as Button).disabled = int(e[0]) > mx
+	_bank_repay.visible = GameState.loan > 0
+	_bank_repay.disabled = GameState.money < GameState.loan
+
+
+func _refresh_research() -> void:
+	for i in _rs_levels.size():
+		_rs_levels[i].set_pressed_no_signal(i == GameState.research_level)
+	for k in _rs_focus:
+		_rs_focus[k].set_pressed_no_signal(k == GameState.research_focus)
+	var cost := GameState.research_cost()
+	_rs_bar.max_value = cost
+	_rs_bar.value = GameState.research_points
+	var left := GameState.research_candidates(GameState.research_focus).size()
+	var budget: int = GameState.RESEARCH_BUDGETS[GameState.research_level]
+	if left == 0:
+		_rs_status.text = "Tout est déjà découvert dans ce domaine : choisissez-en un autre."
+	elif budget == 0:
+		_rs_status.text = "Recherche à l'arrêt. %d plan(s) à découvrir en %s." % [left, GameState.RESEARCH_FOCUS[GameState.research_focus].label.to_lower()]
+	else:
+		_rs_status.text = "Prochaine découverte : %s / %s (environ %d jours) · %d plan(s) à découvrir · %d découverte(s) dans cette partie" % [
+			UiTheme.money(GameState.research_points), UiTheme.money(cost), ceili((cost - GameState.research_points) / float(budget)), left, GameState.research_count]

@@ -12,14 +12,34 @@ const STAFF := {
 	"cleaner": {"name": "Agent d'entretien", "salary": 40, "icon": ""},
 	"mechanic": {"name": "Mécanicien", "salary": 70, "icon": ""},
 	"keeper": {"name": "Soigneur", "salary": 55, "icon": "\ue91d"},
+	"security": {"name": "Agent de sécurité", "salary": 60, "icon": "\ue32a"},
+	"entertainer": {"name": "Animateur (mascotte)", "salary": 50, "icon": "\uea65"},
 }
 
 static var _items: Array[BuildingData] = []
 
 
+## Sensations des attractions : [plaisir, intensité, nausée] sur 10
+const RIDE_STATS := {
+	&"carousel": [2.5, 1.0, 1.0], &"teacups": [3.0, 2.5, 5.0], &"bumper_cars": [4.0, 3.0, 1.5],
+	&"mini_train": [3.0, 1.0, 0.5], &"balloon_ride": [3.0, 1.5, 2.0], &"bumper_boats": [4.0, 2.5, 1.5],
+	&"ferris_wheel": [4.5, 1.5, 1.0], &"swing_ride": [5.0, 4.0, 4.0], &"haunted_house": [5.5, 3.0, 1.0],
+	&"cinema4d": [6.0, 3.5, 3.0], &"log_flume": [6.5, 4.0, 2.0], &"kids_kingdom": [5.0, 1.5, 1.0],
+	&"observation_tower": [5.0, 2.0, 1.5], &"giant_wheel": [6.5, 2.0, 1.5], &"pirate_ship": [6.0, 6.0, 6.0],
+	&"twister": [6.5, 7.0, 8.5], &"wild_mouse": [7.0, 6.5, 5.0], &"coaster": [7.5, 7.0, 4.5],
+	&"drop_tower": [7.5, 8.5, 5.0], &"looping": [8.5, 8.5, 6.5], &"water_slides": [7.0, 5.5, 3.0],
+	&"catapult": [8.5, 9.5, 7.0], &"hyper_coaster": [9.5, 9.0, 5.5],
+}
+
+
 static func all() -> Array[BuildingData]:
 	if _items.is_empty():
 		_build()
+		for d in _items:
+			if RIDE_STATS.has(d.id):
+				d.excitement = RIDE_STATS[d.id][0]
+				d.intensity = RIDE_STATS[d.id][1]
+				d.nausea = RIDE_STATS[d.id][2]
 	return _items
 
 
@@ -268,6 +288,15 @@ static func _build() -> void:
 			"Des rochers naturels : les chèvres, lions et ours en raffolent."),
 		_decor(&"grand_fountain", "Fontaine monumentale", "", &"fountain", Vector2i(3, 3), Color("dfe6e9"), Color("0abde3"), 8000, 160, 70,
 			"Le joyau du parc : beauté énorme."),
+		# ============ Décors à thème : +10 % d'attrait par décor du même thème proche d'une attraction (max +30 %)
+		_themed(&"pirate", _decor(&"th_pirate_mast", "Mât pirate", "\ue153", &"th_mast", Vector2i.ONE, Color("6d4c41"), Color("2d3436"), 350, 8, 20, "Thème pirate. Placez-le près d'un bateau pirate ou des bouées tamponneuses.")),
+		_themed(&"pirate", _decor(&"th_treasure", "Coffre au trésor", "\ue8f6", &"th_treasure", Vector2i.ONE, Color("8d5524"), Color("f6c90e"), 500, 10, 25, "Thème pirate : un coffre débordant d'or.")),
+		_themed(&"western", _decor(&"th_cactus", "Cactus géant", "\uea63", &"th_cactus", Vector2i.ONE, Color("3c9d4e"), Color("e1b382"), 250, 6, 15, "Thème western, parfait près du petit train.")),
+		_themed(&"western", _decor(&"th_wagon", "Chariot de pionnier", "\ue530", &"th_wagon", Vector2i(2, 1), Color("a0522d"), Color("f5f0e1"), 700, 14, 30, "Thème western : un chariot bâché.")),
+		_themed(&"espace", _decor(&"th_rocket", "Fusée", "\ueb9b", &"th_rocket", Vector2i.ONE, Color("dfe6e9"), Color("e84118"), 900, 14, 35, "Thème espace : idéale près des montagnes russes.")),
+		_themed(&"espace", _decor(&"th_planet", "Planète à anneaux", "\ue80b", &"th_planet", Vector2i.ONE, Color("6c5ce7"), Color("ffeaa7"), 650, 11, 30, "Thème espace : une planète qui tourne sur son socle.")),
+		_themed(&"conte", _decor(&"th_mushroom", "Maison champignon", "\ue587", &"th_mushroom", Vector2i.ONE, Color("d63031"), Color("f5f0e1"), 400, 9, 20, "Thème conte de fées, près du château ou du carrousel.")),
+		_themed(&"conte", _decor(&"th_tower", "Tour de princesse", "\ueaad", &"th_tower", Vector2i.ONE, Color("f8c8dc"), Color("6c5ce7"), 800, 13, 32, "Thème conte : une tourelle au toit pointu.")),
 		# ============ Zoo : enclos vides, on y achète ensuite des animaux ============================
 		_pen(&"zoo_pen_2", "Petit enclos", Vector2i(2, 2), 300, 6, "4 cases : lapins, chèvres, flamants..."),
 		_pen(&"zoo_pen_3", "Enclos moyen", Vector2i(3, 3), 650, 10, "9 cases : de quoi accueillir un petit groupe."),
@@ -275,3 +304,12 @@ static func _build() -> void:
 		_pen(&"zoo_pen_wide", "Enclos panoramique", Vector2i(4, 6), 1800, 18, "24 cases tout en longueur."),
 		_pen(&"zoo_pen_6", "Immense enclos", Vector2i(6, 6), 2800, 24, "36 cases : un troupeau d'éléphants !"),
 	]
+
+
+
+const THEME_NAMES := {&"pirate": "Pirate", &"western": "Western", &"espace": "Espace", &"conte": "Conte de fées"}
+
+
+static func _themed(theme: StringName, d: BuildingData) -> BuildingData:
+	d.theme = theme
+	return d

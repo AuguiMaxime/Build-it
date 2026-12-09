@@ -190,6 +190,10 @@ func _build_home() -> void:
 	ach.custom_minimum_size = Vector2(200, 58)
 	ach.pressed.connect(_open_achievements)
 	small.add_child(ach)
+	var sand := _menu_button("\uea3c", "Bac à sable", "", Color("00b894"), false)
+	sand.custom_minimum_size = Vector2(220, 58)
+	sand.pressed.connect(_open_creative)
+	small.add_child(sand)
 	var opts := _menu_button("\ue8b8", "Réglages", "", Color("576574"), false)
 	opts.custom_minimum_size = Vector2(196, 58)
 	opts.pressed.connect(_open_settings)
@@ -366,6 +370,7 @@ func _open_settings() -> void:
 			Progress.reset_profile()
 			SaveGame.delete(SaveGame.PATH)
 			SaveGame.delete(SaveGame.MISSION_PATH)
+			SaveGame.delete(SaveGame.CREATIVE_PATH)
 			_sandbox_dialog.visible = false
 			_refresh_counters()
 		else:
@@ -377,6 +382,50 @@ func _open_settings() -> void:
 	back.pressed.connect(func() -> void: _sandbox_dialog.visible = false)
 	box.add_child(back)
 	_sandbox_dialog.visible = true
+
+
+## Bac à sable : argent illimité et tout débloqué, sans tickets ni succès
+func _open_creative() -> void:
+	var info := SaveGame.peek(SaveGame.CREATIVE_PATH)
+	if info.is_empty():
+		_launch_creative(true)
+		return
+	for c in _sandbox_dialog.get_children():
+		c.queue_free()
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_sandbox_dialog.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiTheme.box(UiTheme.BG, 22, Color("00b894"), 3, 16))
+	center.add_child(panel)
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 24)
+	panel.add_child(m)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	m.add_child(box)
+	var t := UiTheme.label("Bac à sable", 32, UiTheme.TEXT, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(t)
+	var l := UiTheme.label("Argent illimité, tout est débloqué.\nPas de tickets ni de succès dans ce mode.", 17, UiTheme.MUTED)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(l)
+	var cont := MissionView.big_button(UiTheme.I_PLAY, "Continuer (jour %d)" % info.day, UiTheme.GOOD)
+	cont.pressed.connect(func() -> void: _launch_creative(false))
+	box.add_child(cont)
+	var fresh := MissionView.big_button(UiTheme.I_REPLAY, "Nouveau bac à sable", UiTheme.BG_LIGHT, false)
+	fresh.pressed.connect(func() -> void: _launch_creative(true))
+	box.add_child(fresh)
+	var back := UiTheme.icon_button(UiTheme.I_BACK, "Retour", 22)
+	back.pressed.connect(func() -> void: _sandbox_dialog.visible = false)
+	box.add_child(back)
+	_sandbox_dialog.visible = true
+
+
+func _launch_creative(fresh: bool) -> void:
+	Progress.start_creative(fresh)
+	get_tree().change_scene_to_file(GAME_SCENE)
 
 
 func _launch_sandbox(fresh: bool) -> void:

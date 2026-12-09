@@ -17,6 +17,12 @@ func _init() -> void:
 		Progress.set_setting("vibration", on)
 		Sfx.apply_settings())
 	add_child(vib)
+	var dn := CheckButton.new()
+	dn.text = "Cycle jour / nuit"
+	dn.add_theme_font_size_override("font_size", 18)
+	dn.button_pressed = bool(Progress.settings.get("day_night", true))
+	dn.toggled.connect(func(on: bool) -> void: Progress.set_setting("day_night", on))
+	add_child(dn)
 	var tuto := UiTheme.icon_button("", "Revoir le tutoriel", 20)
 	tuto.pressed.connect(func() -> void:
 		Progress.set_setting("tutorial_done", false)

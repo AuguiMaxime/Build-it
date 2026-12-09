@@ -41,6 +41,10 @@ var _last_tap_pos := Vector2.ZERO
 var _zoom_tween: Tween
 
 
+## Cible suivie par la caméra (visiteur inspecté) ; un glisser l'arrête
+var follow: Node2D = null
+
+
 func set_bounds(r: Rect2) -> void:
 	# Marge pour pouvoir voir les bords de la carte confortablement
 	_bounds = r.grow(200)
@@ -58,6 +62,11 @@ func _process(delta: float) -> void:
 		position += dir.normalized() * KEY_SPEED * real_delta / zoom.x
 		_velocity = Vector2.ZERO
 		_clamp()
+	if is_instance_valid(follow) and follow.is_inside_tree():
+		position = position.lerp(follow.global_position, minf(1.0, real_delta * 5.0))
+		_clamp()
+	elif follow != null:
+		follow = null
 	# Inertie après un glisser
 	if _touches.is_empty() and _velocity.length() > 5.0:
 		position += _velocity * real_delta
@@ -143,6 +152,7 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 		elif paint_mode and not _was_multi:
 			painted.emit(screen_to_world(e.position))
 		elif _drag_dist >= TAP_THRESHOLD and not _was_multi:
+			follow = null
 			var move := e.relative / zoom
 			position -= move
 			_clamp()
