@@ -10,7 +10,7 @@ var _t := 0.0
 
 
 func setup(text: String, color: Color) -> void:
-	_text = text
+	_text = tr(text)
 	_color = color
 
 

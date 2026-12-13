@@ -8,6 +8,8 @@ extends Camera2D
 
 signal tapped(world_pos: Vector2)
 signal painted(world_pos: Vector2)
+## Début d'un geste de peinture (doigt posé)
+signal paint_started
 signal hovered(world_pos: Vector2)
 ## Glisser qui a commencé sur un objet "attrapable" (le fantôme de construction)
 signal grabbed_drag(world_pos: Vector2)
@@ -109,6 +111,7 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 			_was_multi = false
 			_grabbing = grab_test.is_valid() and grab_test.call(screen_to_world(e.position))
 			if paint_mode and not _grabbing:
+				paint_started.emit()
 				painted.emit(screen_to_world(e.position))
 		elif _touches.size() == 2:
 			_was_multi = true

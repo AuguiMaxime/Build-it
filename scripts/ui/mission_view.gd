@@ -103,11 +103,11 @@ static func unlock_chip(id: String, prefix: String) -> PanelContainer:
 		var info := Animals.info(StringName(id.trim_prefix("animal_")))
 		if info.is_empty():
 			return null
-		return chip(UiTheme.I_PETS, prefix + info.name, Color("c8a165"))
+		return chip(UiTheme.I_PETS, TranslationServer.translate(prefix) + TranslationServer.translate(info.name), Color("c8a165"))
 	var d := Catalog.get_by_id(StringName(id))
 	if d == null:
 		return null
-	return chip(d.icon, prefix + d.display_name, d.category_color())
+	return chip(d.icon, TranslationServer.translate(prefix) + TranslationServer.translate(d.display_name), d.category_color())
 
 
 ## Gros bouton coloré du style « jeu vidéo »

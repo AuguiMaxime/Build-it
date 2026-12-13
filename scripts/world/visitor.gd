@@ -48,6 +48,8 @@ const INTENSITY_RANGE := {
 const NAUSEA_SICK := 65.0 ## au-dessus, le visiteur est malade
 const MAX_THOUGHTS := 6
 
+## Hauteur du relief sous le personnage (lissée)
+var _lift := 0.0
 var world: IsoWorld
 var state: State = State.IDLE
 var cell: Vector2i
@@ -129,6 +131,7 @@ static func _pick_profile() -> String:
 
 
 func _process(delta: float) -> void:
+	_lift = move_toward(_lift, world.lift_at(position), delta * 90.0)
 	_stay += delta
 	if state != State.RIDING:
 		var walking := state == State.WALKING or state == State.LEAVING
@@ -514,6 +517,7 @@ func on_building_removed(_b: Building, penalty := 8.0) -> void:
 # --- Rendu placeholder ---------------------------------------------------------------
 
 func _draw() -> void:
+	draw_set_transform(Vector2(0, -_lift))
 	if selected:
 		var r := 7.0 + sin(Time.get_ticks_msec() / 150.0) * 1.5
 		draw_arc(Vector2(0, -2), r, 0, TAU, 24, UiTheme.ACCENT, 2.0)

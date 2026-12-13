@@ -403,9 +403,14 @@ func _build_bottom() -> void:
 	var bull_btn := _tab_button(tabs, UiTheme.I_BULLDOZER, "Détruire", UiTheme.BAD)
 	bull_btn.pressed.connect(func() -> void: _toggle_tool("bulldoze"))
 	_tool_buttons["bulldoze"] = bull_btn
-	var land_btn := _tab_button(tabs, "\ue564", "Terrain", Color("badc58"))
+	var land_btn := _tab_button(tabs, "\ue564", "Parcelles", Color("badc58"))
 	land_btn.pressed.connect(func() -> void: _toggle_tool("land"))
 	_tool_buttons["land"] = land_btn
+	for t in [["up", "\ue3f7", "Monter", Color("6ab04c")], ["down", "\ue5cf", "Creuser", Color("a47148")], ["flat", "\ue8d4", "Aplanir", Color("74b9ff")]]:
+		var op: String = t[0]
+		var rb := _tab_button(tabs, t[1], t[2], t[3])
+		rb.pressed.connect(func() -> void: _toggle_tool("relief_" + op))
+		_tool_buttons["relief_" + op] = rb
 	var sep := VSeparator.new()
 	tabs.add_child(sep)
 	for cat in CATEGORY_ORDER:
@@ -1104,6 +1109,13 @@ func _select_category(cat: BuildingData.Category, from_user := false) -> void:
 
 
 func _toggle_tool(tool: String) -> void:
+	if tool.begins_with("relief_"):
+		var op := tool.trim_prefix("relief_")
+		if controller.mode == BuildController.Mode.RELIEF and controller.relief_op == op:
+			controller.cancel()
+		else:
+			controller.select_relief(op)
+		return
 	var modes := {"path": BuildController.Mode.PATH, "bulldoze": BuildController.Mode.BULLDOZE, "land": BuildController.Mode.LAND}
 	if controller.mode == modes[tool]:
 		controller.cancel()
@@ -1122,6 +1134,8 @@ func _on_mode_changed(hint: String) -> void:
 	_tool_buttons["path"].button_pressed = controller.mode == BuildController.Mode.PATH
 	_tool_buttons["bulldoze"].button_pressed = controller.mode == BuildController.Mode.BULLDOZE
 	_tool_buttons["land"].button_pressed = controller.mode == BuildController.Mode.LAND
+	for op in ["up", "down", "flat"]:
+		_tool_buttons["relief_" + op].button_pressed = controller.mode == BuildController.Mode.RELIEF and controller.relief_op == op
 	_show_detail(controller.selected_data())
 
 
@@ -1289,7 +1303,7 @@ func _refresh_info() -> void:
 		if b.broken:
 			_info_line(UiTheme.I_WARNING, "EN PANNE", UiTheme.BAD)
 		elif d.is_ride() and not d.is_enclosure():
-			_info_line(UiTheme.I_PLAY, ("En marche" if b.running else "En attente") + " · %d/%d à bord" % [b.riders.size(), b.capacity()])
+			_info_line(UiTheme.I_PLAY, tr("En marche" if b.running else "En attente") + tr(" · %d/%d à bord") % [b.riders.size(), b.capacity()])
 		if not d.is_enclosure():
 			_info_line(UiTheme.I_PEOPLE, "File d'attente : %d/%d" % [b.queue.size(), d.max_queue])
 		_info_line(UiTheme.I_HAPPY, ("Visiteurs venus : %d" if d.is_enclosure() else "Clients servis : %d") % b.total_riders)
@@ -1363,11 +1377,11 @@ func _info_line(code: String, text: String, color := UiTheme.TEXT) -> void:
 
 func _effects_text(d: BuildingData) -> String:
 	var parts: PackedStringArray = []
-	if d.hunger_relief > 0: parts.append("faim")
-	if d.thirst_relief > 0: parts.append("soif")
-	if d.bladder_relief > 0: parts.append("toilettes")
-	if d.fatigue_relief > 0: parts.append("fatigue")
-	return "" if parts.is_empty() else "Soulage : " + ", ".join(parts)
+	if d.hunger_relief > 0: parts.append(tr("Faim").to_lower())
+	if d.thirst_relief > 0: parts.append(tr("Soif").to_lower())
+	if d.bladder_relief > 0: parts.append(tr("Toilettes").to_lower())
+	if d.fatigue_relief > 0: parts.append(tr("Fatigue").to_lower())
+	return "" if parts.is_empty() else tr("Soulage : ") + ", ".join(parts)
 
 
 func _change_price(delta_price: int) -> void:
@@ -1974,7 +1988,7 @@ func _rebuild_zoo_box() -> void:
 		var ab := Button.new()
 		ab.focus_mode = Control.FOCUS_NONE
 		ab.add_theme_font_size_override("font_size", 14)
-		ab.text = ("+ %s %s" % [info.name, UiTheme.money(int(info.price))]) if open else ("%s · Boutique" % info.name)
+		ab.text = ("+ %s %s" % [tr(info.name), UiTheme.money(int(info.price))]) if open else ("%s · Boutique" % info.name)
 		ab.tooltip_text = "%s\n%s" % [info.desc, Animals.needs_text(id)]
 		ab.modulate = Color.WHITE if open else Color(1, 1, 1, 0.55)
 		var good: bool = info.habitat == b.habitat

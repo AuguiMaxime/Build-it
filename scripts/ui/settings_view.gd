@@ -17,6 +17,21 @@ func _init() -> void:
 		Progress.set_setting("vibration", on)
 		Sfx.apply_settings())
 	add_child(vib)
+	var lang_row := HBoxContainer.new()
+	lang_row.add_theme_constant_override("separation", 8)
+	lang_row.add_child(UiTheme.label("Langue", 18, UiTheme.TEXT))
+	var group := ButtonGroup.new()
+	for code in ["fr", "en"]:
+		var lb := Button.new()
+		lb.text = Lang.NAMES[code]
+		lb.toggle_mode = true
+		lb.button_group = group
+		lb.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		lb.add_theme_font_size_override("font_size", 18)
+		lb.button_pressed = Lang.current() == code
+		lb.pressed.connect(func() -> void: Lang.set_lang(code))
+		lang_row.add_child(lb)
+	add_child(lang_row)
 	var dn := CheckButton.new()
 	dn.text = "Cycle jour / nuit"
 	dn.add_theme_font_size_override("font_size", 18)

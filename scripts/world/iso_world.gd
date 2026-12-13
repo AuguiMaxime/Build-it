@@ -32,6 +32,10 @@ const ROCK_CLEAR_COST := 250 ## dégager un rocher au bulldozer
 const BRIDGE_COST := 60 ## un chemin posé sur l'eau devient un pont
 const ZOO_RADIUS := 3 ## distance (cases) à laquelle un enclos "voit" plantes, eau, rochers
 const NOISE_RADIUS := 5 ## une attraction à sensations plus proche dérange les animaux
+## Terrassement : hauteur d'un niveau (px), hauteur max, prix par niveau et par case
+const LEVEL := 10
+const MAX_HEIGHT := 6
+const TERRAFORM_COST := 30
 const FEED_DECAY := 1.1 ## nourriture perdue par seconde de jeu (≈ 1,5 jour sans soigneur)
 
 var entrance_cell := Vector2i(MAP_SIZE.x / 2, MAP_SIZE.y - 1)
@@ -64,6 +68,9 @@ var terrain: Dictionary = {}
 var _rock_height: Dictionary = {} ## Vector2i -> hauteur (px)
 var _rock_nodes: Dictionary = {} ## Vector2i -> TerrainRock
 var bridges: Dictionary = {} ## Vector2i -> true
+## Relief : Vector2i -> niveau (1..MAX_HEIGHT). Deux cases voisines ne diffèrent jamais de plus d'1 niveau.
+var heights: Dictionary = {}
+var _relief_layer: Node2D
 ## Parcelles possédées : Vector2i (coordonnées de parcelle) -> true
 var owned_chunks: Dictionary = {}
 var land_bought := 0
@@ -102,6 +109,11 @@ func _ready() -> void:
 	_water_layer.name = "Water"
 	_water_layer.draw.connect(_draw_water)
 	add_child(_water_layer)
+
+	_relief_layer = Node2D.new()
+	_relief_layer.name = "Relief"
+	_relief_layer.draw.connect(_draw_relief)
+	add_child(_relief_layer)
 
 	_land_layer = Node2D.new()
 	_land_layer.name = "Land"
@@ -223,7 +235,35 @@ func is_free(cell: Vector2i, ignore: Building = null) -> bool:
 
 
 func world_to_cell(world_pos: Vector2) -> Vector2i:
-	return ground.local_to_map(ground.to_local(world_pos))
+	var local := ground.to_local(world_pos)
+	var flat := ground.local_to_map(local)
+	if heights.is_empty():
+		return flat
+	# Une case surélevée est dessinée plus haut : on prend la case visible la plus en avant
+	var best := flat
+	var best_depth := flat.x + flat.y if height_of(flat) == 0 else -999
+	for k in range(1, MAX_HEIGHT + 1):
+		var c := ground.local_to_map(local + Vector2(0, k * LEVEL))
+		if height_of(c) == k and c.x + c.y > best_depth:
+			best = c
+			best_depth = c.x + c.y
+	return best
+
+
+func height_of(cell: Vector2i) -> int:
+	return heights.get(cell, 0)
+
+
+## Décalage vertical (px) d'une case surélevée
+func height_px(cell: Vector2i) -> float:
+	return heights.get(cell, 0) * LEVEL
+
+
+## Hauteur sous une position « au sol » (visiteurs, personnel)
+func lift_at(local_pos: Vector2) -> float:
+	if heights.is_empty():
+		return 0.0
+	return height_px(ground.local_to_map(local_pos))
 
 
 func cell_center(cell: Vector2i) -> Vector2:
@@ -319,8 +359,9 @@ func find_path(from: Vector2i, to: Vector2i) -> PackedVector2Array:
 # --- Construction ---------------------------------------------------------------
 
 func can_place(data: BuildingData, origin: Vector2i, ignore: Building = null, rot := 0) -> bool:
+	var h := height_of(origin)
 	for c in footprint_cells(origin, data.footprint(rot)):
-		if not is_free(c, ignore):
+		if not is_free(c, ignore) or height_of(c) != h:
 			return false
 	return true
 
@@ -586,7 +627,7 @@ func visitor_near(world_pos: Vector2, radius := 16.0) -> Visitor:
 	var best_d := radius
 	for n in objects.get_children():
 		if n is Visitor and n.visible:
-			var d: float = (n.position + Vector2(0, -9)).distance_to(world_pos)
+			var d: float = (n.position + Vector2(0, -9 - n._lift)).distance_to(world_pos)
 			if d < best_d:
 				best_d = d
 				best = n
@@ -1081,7 +1122,7 @@ func _update_cleanliness() -> void:
 
 func _draw_litter() -> void:
 	for c in _litter:
-		var center := cell_center(c)
+		var center := cell_center(c) - Vector2(0, height_px(c))
 		var h := absi(hash(c))
 		for i in _litter[c]:
 			var ox := float((h >> (i * 4)) % 24) - 12.0
@@ -1203,3 +1244,154 @@ func update_themes() -> void:
 				best = k
 		b.theme_name = best
 		b.theme_bonus = minf(0.3, 0.1 * n)
+
+
+
+# --- Terrassement -------------------------------------------------------------------
+
+## Monte (+1) ou creuse (-1) une case. Creuser une case plate et vide crée de l'eau ;
+## monter une case d'eau la comble. Les voisines suivent pour garder des pentes douces.
+func terraform(cell: Vector2i, delta: int) -> bool:
+	if delta < 0 and height_of(cell) == 0:
+		return _dig_water(cell)
+	if delta > 0 and terrain.get(cell, 0) == T_WATER:
+		return _fill_water(cell)
+	return set_height(cell, clampi(height_of(cell) + delta, 0, MAX_HEIGHT))
+
+
+## Met une case à la hauteur voulue (aplanir) en adoucissant les alentours.
+func set_height(cell: Vector2i, target: int) -> bool:
+	if not in_bounds(cell):
+		return false
+	target = clampi(target, 0, MAX_HEIGHT)
+	if height_of(cell) == target:
+		return false
+	var changes := {cell: target}
+	var queue: Array[Vector2i] = [cell]
+	while not queue.is_empty():
+		var p: Vector2i = queue.pop_back()
+		var hp: int = changes[p]
+		for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var n: Vector2i = p + d
+			if not in_bounds(n):
+				continue
+			var hn: int = changes.get(n, height_of(n))
+			if hn > hp + 1:
+				changes[n] = hp + 1
+				queue.append(n)
+			elif hn < hp - 1:
+				changes[n] = hp - 1
+				queue.append(n)
+	# Vérifications : terrain acheté, pas de rocher ni d'eau, bâtiments d'une case seulement
+	var cost := 0
+	var movers: Array[Building] = []
+	for c in changes:
+		var reason := _terraform_block(c)
+		if reason != "":
+			GameState.notify.emit(reason)
+			return false
+		var b: Building = _occupied.get(c)
+		if b and not movers.has(b):
+			movers.append(b)
+		cost += absi(int(changes[c]) - height_of(c)) * TERRAFORM_COST
+	if not GameState.spend(cost, "construction"):
+		return false
+	for c in changes:
+		if int(changes[c]) <= 0:
+			heights.erase(c)
+		else:
+			heights[c] = int(changes[c])
+	for b in movers:
+		b.move_to(b.origin)
+	_relief_layer.queue_redraw()
+	_litter_layer.queue_redraw()
+	return true
+
+
+## Raison qui empêche de modifier le relief d'une case ("" = possible)
+func _terraform_block(c: Vector2i) -> String:
+	if not is_owned(c):
+		return "Terrain non acheté"
+	if c == entrance_cell:
+		return "On ne touche pas à l'entrée"
+	if terrain.get(c, 0) == T_ROCK:
+		return "Des rochers gênent : dégagez-les d'abord"
+	if terrain.get(c, 0) == T_WATER or bridges.has(c):
+		return "Un lac gêne : comblez-le d'abord"
+	var b: Building = _occupied.get(c)
+	if b and b.data.footprint(b.rot) != Vector2i.ONE:
+		return "Un bâtiment gêne : %s" % b.data.display_name
+	return ""
+
+
+func _dig_water(cell: Vector2i) -> bool:
+	if not in_bounds(cell) or not is_owned(cell) or cell == entrance_cell:
+		return false
+	if _occupied.has(cell) or is_walkable(cell) or terrain.has(cell):
+		GameState.notify.emit("Videz la case avant de creuser un lac")
+		return false
+	if not GameState.spend(TERRAFORM_COST * 2, "construction"):
+		return false
+	terrain[cell] = T_WATER
+	_astar.set_point_solid(cell, true)
+	_water_layer.queue_redraw()
+	buildings_changed.emit()
+	return true
+
+
+func _fill_water(cell: Vector2i) -> bool:
+	if not is_owned(cell) or _occupied.has(cell):
+		return false
+	if not GameState.spend(TERRAFORM_COST * 2, "construction"):
+		return false
+	terrain.erase(cell)
+	_water_layer.queue_redraw()
+	buildings_changed.emit()
+	return true
+
+
+func heights_to_save() -> Array:
+	var out := []
+	for c in heights:
+		out.append([c.x, c.y, heights[c]])
+	return out
+
+
+func restore_heights(arr: Array) -> void:
+	heights.clear()
+	for e in arr:
+		heights[Vector2i(int(e[0]), int(e[1]))] = int(e[2])
+	_relief_layer.queue_redraw()
+
+
+## Dessin du relief : chaque case surélevée = un bloc (dessus + deux flancs de terre)
+func _draw_relief() -> void:
+	if heights.is_empty():
+		return
+	var cells: Array = heights.keys()
+	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.x + a.y < b.x + b.y or (a.x + a.y == b.x + b.y and a.x < b.x))
+	var hw := TILE_SIZE.x * 0.5
+	var hh := TILE_SIZE.y * 0.5
+	var tex: Texture2D = (ground.tile_set.get_source(0) as TileSetAtlasSource).texture
+	var earth := Color("a47148")
+	for c in cells:
+		var h: int = heights[c]
+		var ctr := cell_center(c)
+		var up := Vector2(0, -h * LEVEL)
+		var R := ctr + Vector2(hw, 0)
+		var B := ctr + Vector2(0, hh)
+		var L := ctr + Vector2(-hw, 0)
+		_relief_layer.draw_colored_polygon(PackedVector2Array([R + up, B + up, B, R]), earth.darkened(0.25))
+		_relief_layer.draw_colored_polygon(PackedVector2Array([L + up, B + up, B, L]), earth)
+		for k in range(1, h):
+			var o := Vector2(0, -k * LEVEL)
+			_relief_layer.draw_polyline(PackedVector2Array([L + o, B + o, R + o]), Color(0, 0, 0, 0.12), 1.0)
+		var lip := Vector2(0, 3)
+		_relief_layer.draw_colored_polygon(PackedVector2Array([L + up, B + up, R + up, R + up + lip, B + up + lip, L + up + lip]), Color("5a9e3a"))
+		var tile := ground.get_cell_atlas_coords(c).x
+		if tile < 0:
+			tile = TILE_GRASS
+		_relief_layer.draw_texture_rect_region(tex, Rect2(ctr + up - Vector2(hw, hh), Vector2(TILE_SIZE)),
+				Rect2(tile * TILE_SIZE.x, 0, TILE_SIZE.x, TILE_SIZE.y))
+		_relief_layer.draw_colored_polygon(PackedVector2Array([ctr + up + Vector2(0, -hh), R + up, B + up, L + up]), Color(1, 1, 0.85, 0.035 * h))

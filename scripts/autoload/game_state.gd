@@ -235,6 +235,7 @@ func weekday() -> int:
 
 func weekday_name(short := false) -> String:
 	var n: String = WEEKDAYS[weekday()]
+	n = TranslationServer.translate(n)
 	return n.substr(0, 3) + "." if short else n
 
 

@@ -17,6 +17,8 @@ const INSPECT_BELOW := 80.0 ## le mécanicien entretient sous cet état
 const FEED_TIME := 3.0
 const FEED_BELOW := 70.0 ## le soigneur nourrit les enclos sous ce niveau
 
+## Hauteur du relief sous le personnage (lissée)
+var _lift := 0.0
 var role: Role
 var world: IsoWorld
 var state: State = State.IDLE
@@ -48,6 +50,7 @@ static func role_key(r: Role) -> String:
 
 
 func _process(delta: float) -> void:
+	_lift = move_toward(_lift, world.lift_at(position), delta * 90.0)
 	match state:
 		State.IDLE:
 			_think -= delta
@@ -283,6 +286,7 @@ func dismiss() -> void:
 
 
 func _draw() -> void:
+	draw_set_transform(Vector2(0, -_lift))
 	if role == Role.ENTERTAINER:
 		_draw_mascot()
 		return

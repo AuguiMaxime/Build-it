@@ -15,7 +15,7 @@ signal ghost_changed(shown: bool, valid: bool)
 ## Une annulation est possible (ou ne l'est plus)
 signal undo_changed(available: bool)
 
-enum Mode { NONE, PLACE, MOVE, PATH, BULLDOZE, LAND }
+enum Mode { NONE, PLACE, MOVE, PATH, BULLDOZE, LAND, RELIEF }
 
 const BuildingScript := preload("res://scripts/world/building.gd")
 const UNDO_WINDOW := 12.0 ## secondes réelles pour annuler
@@ -35,6 +35,10 @@ var _undo_until := 0
 var _rot := 0
 var _manual_rot := false
 var _ghost_cell := Vector2i.ZERO
+## Terrassement : "up" (monter), "down" (creuser), "flat" (aplanir à la hauteur de la 1re case touchée)
+var relief_op := "up"
+var _stroke_cells: Dictionary = {}
+var _flat_target := 0
 
 
 func setup(w: IsoWorld, cam: TouchCamera) -> void:
@@ -42,6 +46,7 @@ func setup(w: IsoWorld, cam: TouchCamera) -> void:
 	camera = cam
 	camera.tapped.connect(_on_tap)
 	camera.painted.connect(_on_paint)
+	camera.paint_started.connect(_on_paint_started)
 	camera.hovered.connect(_on_hover)
 	camera.grabbed_drag.connect(_on_grab_drag)
 	camera.grab_test = _is_on_ghost
@@ -94,6 +99,14 @@ func select_path() -> void:
 func select_bulldoze() -> void:
 	_reset()
 	_set_mode(Mode.BULLDOZE, "Glissez pour détruire (50 % remboursés)")
+
+
+func select_relief(op: String) -> void:
+	_reset()
+	relief_op = op
+	var hints := {"up": "Glissez pour monter le terrain (%d $ par niveau)", "down": "Glissez pour creuser — une case plate devient un lac (%d $ par niveau)",
+		"flat": "Glissez pour aplanir à la hauteur de la première case touchée (%d $ par niveau)"}
+	_set_mode(Mode.RELIEF, hints[op] % IsoWorld.TERRAFORM_COST)
 
 
 func select_land() -> void:
@@ -177,7 +190,7 @@ func _reset() -> void:
 
 func _set_mode(m: Mode, hint: String) -> void:
 	mode = m
-	camera.paint_mode = m == Mode.PATH or m == Mode.BULLDOZE
+	camera.paint_mode = m == Mode.PATH or m == Mode.BULLDOZE or m == Mode.RELIEF
 	world.show_grid = m != Mode.NONE and m != Mode.LAND
 	_last_painted = Vector2i(-999, -999)
 	if m != Mode.NONE:
@@ -296,6 +309,30 @@ func _on_paint(world_pos: Vector2) -> void:
 			world.place_path(cell)
 		Mode.BULLDOZE:
 			world.bulldoze(cell)
+		Mode.RELIEF:
+			_relief(cell)
+
+
+func _on_paint_started() -> void:
+	_stroke_cells.clear()
+	_last_painted = Vector2i(-999, -999)
+
+
+func _relief(cell: Vector2i) -> void:
+	# Chaque case n'est modifiée qu'une fois par geste ; « aplanir » vise la 1re case touchée
+	if _stroke_cells.is_empty():
+		_flat_target = world.height_of(cell)
+	if _stroke_cells.has(cell):
+		return
+	_stroke_cells[cell] = true
+	var before := GameState.money
+	var ok := false
+	match relief_op:
+		"up": ok = world.terraform(cell, 1)
+		"down": ok = world.terraform(cell, -1)
+		_: ok = world.set_height(cell, _flat_target)
+	if ok and GameState.money < before:
+		world.float_text(world.cell_center(cell) - Vector2(0, world.height_px(cell) + 10), "-%d $" % (before - GameState.money), UiTheme.BAD)
 
 
 func _clear_ghost() -> void:

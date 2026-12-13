@@ -230,7 +230,8 @@ static func money(v: int) -> String:
 	var neg := v < 0
 	var s := str(absi(v))
 	var out := ""
+	var sep := " " if TranslationServer.get_locale().begins_with("fr") else ","
 	while s.length() > 3:
-		out = " " + s.substr(s.length() - 3) + out
+		out = sep + s.substr(s.length() - 3) + out
 		s = s.substr(0, s.length() - 3)
 	return ("-" if neg else "") + s + out + " $"

@@ -70,9 +70,11 @@ func move_to(o: Vector2i) -> void:
 	var poly := world.footprint_polygon(origin, fsize())
 	# L'origine du nœud = pointe basse, pour un tri en Y correct.
 	position = poly[2]
+	# Sur une colline : on dessine plus haut, mais on trie toujours selon le pied au sol
+	var lift := Vector2(0, world.height_px(o))
 	_poly = PackedVector2Array()
 	for p in poly:
-		_poly.append(p - position)
+		_poly.append(p - position - lift)
 	queue_redraw()
 
 
@@ -427,6 +429,7 @@ func _draw() -> void:
 
 
 func _draw_centered(font: Font, text: String, at: Vector2, size: int, color: Color) -> void:
+	text = tr(text)
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	draw_string(font, at + Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 

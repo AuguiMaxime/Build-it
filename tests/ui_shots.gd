@@ -15,6 +15,11 @@ func _ready() -> void:
 	Progress.PATH = "user://ui_profile.json"
 	Progress.reset_profile()
 	Progress.settings["tutorial_done"] = true
+	var lang := "fr"
+	for a2 in OS.get_cmdline_user_args():
+		if a2.begins_with("--lang="):
+			lang = a2.trim_prefix("--lang=")
+	Lang.set_lang(lang)
 	SaveGame.delete(SaveGame.PATH)
 	SaveGame.delete(SaveGame.MISSION_PATH)
 	Progress.tokens = 46
@@ -182,6 +187,27 @@ func _ready() -> void:
 	GameState._day_timer = GameState.DAY_LENGTH * 0.86
 	GameState.set_speed(0.0)
 	await _snap("jeu_10_nuit")
+	GameState._day_timer = GameState.DAY_LENGTH * 0.3
+	# Relief : une colline traversée par une allée, un lac creusé à côté
+	var hc := e + Vector2i(10, -4)
+	world.own_chunk_of(hc)
+	world.own_chunk_of(hc + Vector2i(8, 0))
+	for k in 3:
+		for dx in range(-2 + k, 3 - k):
+			for dy in range(-2 + k, 3 - k):
+				world.terraform(hc + Vector2i(dx, dy), 1)
+	for i in range(-4, 5):
+		world.place_path(hc + Vector2i(0, i))
+	world.place_building(Catalog.get_by_id(&"th_tower"), hc + Vector2i(1, 0))
+	world.place_building(Catalog.get_by_id(&"tree"), hc + Vector2i(-1, -1))
+	world.place_building(Catalog.get_by_id(&"tree"), hc + Vector2i(2, 1))
+	for c in [Vector2i(-4, 1), Vector2i(-4, 2), Vector2i(-5, 1), Vector2i(-5, 2), Vector2i(-4, 3)]:
+		world.terraform(hc + c, -1)
+	cam.position = world.cell_center(hc)
+	cam.zoom = Vector2(1.6, 1.6)
+	main.get_node("BuildController").select_relief("up")
+	await _snap("jeu_11_relief")
+	main.get_node("BuildController").cancel()
 	get_tree().quit()
 
 

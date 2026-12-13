@@ -104,6 +104,7 @@ static func save(world: IsoWorld) -> bool:
 		"mission": Progress.mission_id if Progress.mode == "mission" else "",
 		"terrain": world.terrain_to_save(),
 		"bridges": world.bridges_to_save(),
+		"heights": world.heights_to_save(),
 	}
 	# Écriture atomique : fichier temporaire puis renommage, pour ne jamais
 	# corrompre la sauvegarde si l'appli est tuée pendant l'écriture.
@@ -135,6 +136,7 @@ static func load_into(world: IsoWorld) -> bool:
 	GameState.from_dict(data.get("state", {}))
 	world.clear_paths()
 	world.restore_terrain(data.get("terrain", []), data.get("bridges", []))
+	world.restore_heights(data.get("heights", []))
 	for e in data.get("bridges", []):
 		world.restore_path(Vector2i(int(e[0]), int(e[1])))
 	if data.has("land"):

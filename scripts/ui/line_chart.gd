@@ -34,9 +34,9 @@ func _draw() -> void:
 	var font := UiTheme.font_bold()
 	var r := Rect2(Vector2.ZERO, size)
 	draw_style_box(UiTheme.box(UiTheme.BG_LIGHT, 12, UiTheme.BORDER, 1, 0), r)
-	draw_string(font, Vector2(12, 22), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTheme.MUTED)
+	draw_string(font, Vector2(12, 22), tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTheme.MUTED)
 	if values.is_empty():
-		draw_string(font, Vector2(12, size.y * 0.55), "Données dès demain", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTheme.MUTED)
+		draw_string(font, Vector2(12, size.y * 0.55), tr("Données dès demain"), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTheme.MUTED)
 		return
 	var last := values[values.size() - 1]
 	draw_string(font, Vector2(size.x - 12, 24), _fmt(last), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 24, 20,
@@ -81,7 +81,7 @@ func _draw() -> void:
 			draw_polyline(pts, color, 2.5, true)
 		draw_circle(pts[pts.size() - 1], 4.0, color)
 	# Légende : jours couverts et plage
-	draw_string(font, Vector2(12, size.y - 8), "J%d" % days[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiTheme.MUTED)
-	draw_string(font, Vector2(size.x - 12, size.y - 8), "J%d" % days[days.size() - 1], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 24, 12, UiTheme.MUTED)
-	draw_string(font, Vector2(size.x * 0.5, size.y - 8), "min %s · max %s" % [_fmt(lo if bars else lo), _fmt(hi)],
+	draw_string(font, Vector2(12, size.y - 8), tr("J%d") % days[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiTheme.MUTED)
+	draw_string(font, Vector2(size.x - 12, size.y - 8), tr("J%d") % days[days.size() - 1], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 24, 12, UiTheme.MUTED)
+	draw_string(font, Vector2(size.x * 0.5, size.y - 8), tr("min %s · max %s") % [_fmt(lo if bars else lo), _fmt(hi)],
 		HORIZONTAL_ALIGNMENT_CENTER, -1, 12, UiTheme.MUTED)

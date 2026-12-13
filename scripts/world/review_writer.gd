@@ -147,10 +147,10 @@ static func write(v: Visitor) -> Dictionary:
 static func _compose(v: Visitor, stars: int) -> String:
 	_used = ""
 	var parts: Array[String] = []
-	var opener: String = PROFILE_OPENERS.get(v.profile, [""]).pick_random()
+	var opener: String = _t(PROFILE_OPENERS.get(v.profile, [""]).pick_random())
 	if opener != "" and randf() < 0.6:
 		parts.append(opener)
-	var fav := v.favorite_name()
+	var fav := _t(v.favorite_name())
 	var best := _best_gauges()
 	var worst := _worst_gauges()
 	var mine: Array = v.complaints()
@@ -162,7 +162,7 @@ static func _compose(v: Visitor, stars: int) -> String:
 			if _level(best[0]) == "good":
 				parts.append(_cap(_talk(best[0], "good")) + " !")
 			else:
-				parts.append(["Super journée !", "Très bon moment.", "On a passé une excellente journée."].pick_random())
+				parts.append(_t(["Super journée !", "Très bon moment.", "On a passé une excellente journée."].pick_random()))
 			if randf() < 0.5 and _level(best[1]) == "good":
 				parts.append(_cap(_talk(best[1], "good")) + ".")
 		4:
@@ -171,23 +171,23 @@ static func _compose(v: Visitor, stars: int) -> String:
 			elif _level(best[0]) == "good":
 				parts.append(_cap(_talk(best[0], "good")) + ".")
 			else:
-				parts.append(["Bonne journée dans l'ensemble.", "Bon moment.", "Sympa !"].pick_random())
+				parts.append(_t(["Bonne journée dans l'ensemble.", "Bon moment.", "Sympa !"].pick_random()))
 			# Un petit défaut, tiré du parc ou de sa journée
 			var flaw := _flaw(worst, mine, "meh")
 			if flaw != "" and randf() < 0.7:
-				parts.append("%s %s." % [SOFT_BUT.pick_random(), flaw])
+				parts.append("%s %s." % [_t(SOFT_BUT.pick_random()), flaw])
 		3:
 			if randf() < 0.5 and _level(best[0]) == "good":
-				parts.append(_cap(_talk(best[0], "good")) + ", mais " + _or(_flaw(worst, mine, "meh"), "on s'attendait à mieux") + ".")
+				parts.append(_cap(_talk(best[0], "good")) + _t(", mais ") + _or(_flaw(worst, mine, "meh"), "on s'attendait à mieux") + ".")
 			else:
 				parts.append(_cap(_or(_flaw(worst, mine, "meh"), "on s'ennuie un peu")) + ".")
 				if fav != "" and randf() < 0.4:
-					parts.append("Heureusement qu'il y a %s." % fav)
+					parts.append(_t("Heureusement qu'il y a %s.") % fav)
 		2:
 			parts.append(_cap(_or(_flaw(worst, mine, "bad"), "on s'attendait à beaucoup mieux")) + ".")
 			for k in worst:
 				if k != _used and _level(k) != "good" and randf() < 0.6:
-					parts.append("Et " + _talk(k, _level(k)) + ".")
+					parts.append(_t("Et ") + _talk(k, _level(k)) + ".")
 					break
 		_:
 			parts.append(_cap(_or(_flaw(worst, mine, "bad"), "une catastrophe")) + " !")
@@ -196,8 +196,16 @@ static func _compose(v: Visitor, stars: int) -> String:
 					parts.append(_cap(_talk(k, _level(k))) + ".")
 	var closer: String = CLOSERS[stars].pick_random()
 	if closer != "":
-		parts.append(closer)
-	return " ".join(parts)
+		parts.append(_t(closer))
+	var txt := " ".join(parts)
+	if not TranslationServer.get_locale().begins_with("fr"):
+		txt = txt.replace(" !", "!").replace(" :", ":")
+	return txt
+
+
+## Les avis sont écrits dans la langue du joueur au moment de la visite
+static func _t(s: String) -> String:
+	return TranslationServer.translate(s) if s != "" else s
 
 
 ## Un défaut à citer : en priorité le pire problème du parc, parfois une plainte perso.
@@ -205,7 +213,7 @@ static func _flaw(worst: Array, mine: Array, tone: String) -> String:
 	if not mine.is_empty() and randf() < 0.3:
 		var k: String = mine.pick_random()
 		if COMPLAINT_TEXT.has(k):
-			return COMPLAINT_TEXT[k].pick_random()
+			return _t(COMPLAINT_TEXT[k].pick_random())
 	for i in worst.size():
 		var k: String = worst[i]
 		var lvl := _level(k)
@@ -217,13 +225,13 @@ static func _flaw(worst: Array, mine: Array, tone: String) -> String:
 			return _talk(k, tone if lvl == "bad" else "meh")
 	for k in mine:
 		if COMPLAINT_TEXT.has(k):
-			return COMPLAINT_TEXT[k].pick_random()
+			return _t(COMPLAINT_TEXT[k].pick_random())
 	return ""
 
 
 static func _talk(gauge: String, tone: String) -> String:
 	var g: Dictionary = GAUGE_TALK.get(gauge, GAUGE_TALK.fun)
-	return g[tone].pick_random()
+	return _t(g[tone].pick_random())
 
 
 static func _level(gauge: String) -> String:
@@ -267,7 +275,7 @@ static func _worst_value() -> float:
 
 static func _fav_line(profile: String, fav: String) -> String:
 	var pool: Array = FAMILY_FAV if profile == "famille" and randf() < 0.5 else FAV_LINES
-	return pool.pick_random() % fav
+	return _t(pool.pick_random()) % fav
 
 
 static func _cap(s: String) -> String:
@@ -275,4 +283,4 @@ static func _cap(s: String) -> String:
 
 
 static func _or(s: String, fallback: String) -> String:
-	return s if s != "" else fallback
+	return s if s != "" else _t(fallback)

@@ -21,7 +21,7 @@ const STARTER := [
 ]
 
 ## Réglages du joueur (son, vibration)
-const DEFAULT_SETTINGS := {"music": 0.6, "sfx": 0.8, "vibration": true, "tutorial_done": false, "day_night": true}
+const DEFAULT_SETTINGS := {"music": 0.6, "sfx": 0.8, "vibration": true, "tutorial_done": false, "day_night": true, "lang": "auto"}
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate()
 
 var tokens: int = 0

@@ -75,7 +75,7 @@ func _draw_glows() -> void:
 		if b.is_ghost or b.vandalized:
 			continue
 		var d := b.data
-		var at := world.to_global(world.cell_center(b.origin + d.size / 2))
+		var at := world.to_global(world.cell_center(b.origin + d.size / 2)) - Vector2(0, world.height_px(b.origin))
 		if d.art == &"lamp":
 			_halo(at + Vector2(0, -34), 46.0, Color(1.0, 0.85, 0.5), 0.55 * k)
 			_halo(at, 30.0, Color(1.0, 0.8, 0.45), 0.25 * k)

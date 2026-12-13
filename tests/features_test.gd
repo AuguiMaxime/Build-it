@@ -61,7 +61,7 @@ func _ready() -> void:
 	_check(v != null and v.visitor_name != "", "le visiteur a un nom (%s)" % (v.visitor_name if v else "?"))
 	v.think("Test", true)
 	_check(v.thoughts.size() > 0, "pensées du visiteur")
-	_check(world.visitor_near(v.global_position - world.global_position) == v or world.visitor_near(v.position) == v, "toucher un visiteur le sélectionne")
+	_check(world.visitor_near(v.position + Vector2(0, -9 - v._lift), 1.5) == v, "toucher un visiteur le sélectionne")
 	hud.show_visitor(v)
 	_check(true, "panneau visiteur ouvert")
 
@@ -129,6 +129,27 @@ func _ready() -> void:
 	bench.vandalize()
 	SaveGame.save(world)
 	_check(FileAccess.get_file_as_string(SaveGame.PATH).contains("\"security\":1"), "agents de sécurité sauvegardés")
+
+	# --- Terrassement ---
+	var hill := e + Vector2i(4, -3)
+	var m2 := GameState.money
+	_check(world.terraform(hill, 1) and world.terraform(hill, 1) and world.height_of(hill) == 2, "colline montée de 2 niveaux")
+	_check(world.height_of(hill + Vector2i(1, 0)) == 1, "les voisines suivent en pente douce")
+	_check(GameState.money < m2, "le terrassement coûte de l'argent")
+	var pick := world.world_to_cell(world.to_global(world.cell_center(hill) - Vector2(0, world.height_px(hill))))
+	_check(pick == hill, "toucher une colline vise la bonne case (%s)" % pick)
+	_check(not world.can_place(Catalog.get_by_id(&"carousel"), hill - Vector2i(1, 1)), "pas de grand bâtiment sur une pente")
+	var tree := world.place_building(Catalog.get_by_id(&"tree"), hill)
+	_check(tree != null and tree._poly[2].y < -10.0, "un arbre posé sur la colline est surélevé")
+	_check(world.set_height(hill, 0) and world.height_of(hill) == 0 and tree._poly[2].y > -1.0, "aplanir remet à plat (et l'arbre suit)")
+	var lake := e + Vector2i(5, -5)
+	_check(world.terraform(lake, -1) and world.terrain.get(lake, 0) == IsoWorld.T_WATER, "creuser une case plate crée un lac")
+	_check(world.terraform(lake, 1) and not world.terrain.has(lake), "monter un lac le comble")
+	world.terraform(hill, 1)
+	SaveGame.save(world)
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SaveGame.PATH))
+	world.restore_heights(saved.get("heights", []))
+	_check(world.height_of(hill) == 1, "relief sauvegardé et rechargé")
 
 	# --- Bac à sable ---
 	Progress.start_creative(true)

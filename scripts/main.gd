@@ -101,10 +101,9 @@ func _ready() -> void:
 		hud._root.add_child(Tutorial.new(hud, world))
 	else:
 		hud.show_dialog("Jeu libre",
-			"Vous héritez d'un terrain et de %d $.\n\n" % GameState.money
-			+ "Tracez des chemins depuis l'entrée rouge et construisez des attractions : "
-			+ "elles attirent le public et le rendent heureux. Les boutiques et stands rapportent l'argent.\n\n"
-			+ "Chaque jour joué rapporte un ticket d'or : dépensez-les dans la Boutique pour débloquer de nouveaux bâtiments.")
+			tr("Vous héritez d'un terrain et de %d $.") % GameState.money + "\n\n"
+			+ tr("Tracez des chemins depuis l'entrée rouge et construisez des attractions : elles attirent le public et le rendent heureux. Les boutiques et stands rapportent l'argent.") + "\n\n"
+			+ tr("Chaque jour joué rapporte un ticket d'or : dépensez-les dans la Boutique pour débloquer de nouveaux bâtiments."))
 
 
 func _notification(what: int) -> void:
