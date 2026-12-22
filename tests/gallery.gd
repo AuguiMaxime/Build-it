@@ -232,6 +232,9 @@ func _park_scene(world: IsoWorld, cam: TouchCamera) -> void:
 		# Comparaison dessin en code / sprites 3D, mêmes cadrages
 		cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(48, -70)
 		cam.zoom = Vector2(3.0, 3.0)
+		BuildingArt.use_3d_sprites = false
+		for b in world.buildings:
+			b.queue_redraw()
 		await _shot("compare_code")
 		BuildingArt.use_3d_sprites = true
 		for b in world.buildings:
@@ -240,9 +243,6 @@ func _park_scene(world: IsoWorld, cam: TouchCamera) -> void:
 		cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -40)
 		cam.zoom = Vector2(_zoom, _zoom)
 		await _shot("scene_parc_3d")
-		BuildingArt.use_3d_sprites = false
-		for b in world.buildings:
-			b.queue_redraw()
 	# Vue plus large : bord de la carte, socle et mer
 	cam.position = world.cell_center(Vector2i(IsoWorld.MAP_SIZE.x - 8, IsoWorld.MAP_SIZE.y - 8))
 	cam.zoom = Vector2(0.6, 0.6)

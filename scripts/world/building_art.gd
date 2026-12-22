@@ -28,43 +28,144 @@ static var _w: float ## largeur locale (a)
 static var _dp: float ## profondeur locale (b)
 
 
-## Essai « vraies images » : sprites rendus en 3D (tools/render_3d_sprites.gd).
-## Désactivé par défaut ; la galerie l'active avec --sprites3d pour comparer.
-static var use_3d_sprites := false
-static var _sprite_cache := {}
+## Bâtiments en 3D low-poly : images pré-rendues par tools/render_3d_sprites.gd et
+## décrites dans assets/sprites3d/manifest.json (animation, recadrage, véhicules...).
+## Un bâtiment absent du manifeste garde son dessin en code.
+static var use_3d_sprites := true
+static var _manifest3d: Dictionary = {}
+static var _manifest_loaded := false
+static var _tex3d := {}
+static var _tracks3d := {}
 const SPRITES_3D := "res://assets/sprites3d/"
-const SPRITE_ANCHOR := 24 ## px (à l'écran) entre le coin bas de l'emprise et le bas de l'image
-const SPRITE_SCALE := 0.5 ## les images sont en double résolution
 
 
-## Images d'un bâtiment pour une orientation : [textures, hauteur du sommet] ou [].
-static func _sprites_for(id: StringName, rot: int) -> Array:
-	var key := "%s_%d" % [id, rot]
-	if _sprite_cache.has(key):
-		return _sprite_cache[key]
-	var frames: Array[Texture2D] = []
-	if ResourceLoader.exists(SPRITES_3D + key + ".png"):
-		frames.append(load(SPRITES_3D + key + ".png"))
+static func _entry3d(id: StringName) -> Dictionary:
+	if not _manifest_loaded:
+		_manifest_loaded = true
+		var path := SPRITES_3D + "manifest.json"
+		if ResourceLoader.exists(path):
+			var res: Resource = load(path)
+			if res is JSON and (res as JSON).data is Dictionary:
+				_manifest3d = (res as JSON).data
+	return _manifest3d.get(String(id), {})
+
+
+static func _tex(name: String) -> Texture2D:
+	if not _tex3d.has(name):
+		var path := SPRITES_3D + name + ".png"
+		_tex3d[name] = load(path) if ResourceLoader.exists(path) else null
+	return _tex3d[name]
+
+
+## Dessine le bâtiment à partir de ses images 3D. Renvoie la hauteur du sommet, ou -1.
+static func _draw_3d(e: Dictionary, top_vertex: Vector2, tint: Color, t: float, running: bool) -> float:
+	var r: int = int(e.rots[_rot])
+	var frames: int = int(e.frames)
+	var name := "%s_%d_" % [_d.id, r]
+	if frames > 1 and running:
+		name += str(int(t * float(e.fps)) % frames)
+	elif bool(e.get("idle", false)):
+		name += "idle"
 	else:
-		var i := 0
-		while ResourceLoader.exists(SPRITES_3D + "%s_%d.png" % [key, i]):
-			frames.append(load(SPRITES_3D + "%s_%d.png" % [key, i]))
-			i += 1
-	var res: Array = []
-	if not frames.is_empty():
-		# Hauteur du sommet au-dessus du bas de l'image : première ligne non vide
-		var img := frames[0].get_image()
-		var first := img.get_height()
-		for y in img.get_height():
-			for x in range(0, img.get_width(), 2):
-				if img.get_pixel(x, y).a > 0.6:
-					first = y
-					break
-			if first < img.get_height():
-				break
-		res = [frames, (img.get_height() - first) * SPRITE_SCALE - SPRITE_ANCHOR]
-	_sprite_cache[key] = res
-	return res
+		name += "0"
+	var tex := _tex(name)
+	if tex == null:
+		return -1.0
+	if _ci.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR:
+		_ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var sc: float = e.scale
+	var canvas := Vector2(e.canvas[0], e.canvas[1])
+	var off: Array = e.off[str(r)]
+	var fp := _d.footprint(_rot)
+	var bottom := p(fp.x, fp.y)
+	var origin := bottom + (Vector2(off[0], off[1]) - Vector2(canvas.x * 0.5, canvas.y - float(e.anchor))) * sc
+	_ci.draw_texture_rect(tex, Rect2(origin, tex.get_size() * sc), false, tint)
+	var over := _tex(name + "_over") if bool(e.get("over", false)) else null
+	if e.has("vehicle"):
+		var vs := _vehicles_3d(e, t, running)
+		var od: Array = e.get("over_depth", [_w * 0.5, _dp * 0.5])
+		var q := lw(od[0], od[1])
+		var depth := q.x + q.y
+		for v in vs:
+			if v[0] < depth:
+				_draw_vehicle(e, v, tint)
+		if over:
+			_ci.draw_texture_rect(over, Rect2(origin, over.get_size() * sc), false, tint)
+		for v in vs:
+			if v[0] >= depth:
+				_draw_vehicle(e, v, tint)
+	elif over:
+		_ci.draw_texture_rect(over, Rect2(origin, over.get_size() * sc), false, tint)
+	if e.has("sign"):
+		var s: Array = e.sign
+		sign_board(lp(s[0], s[1], s[2]), int(s[3]))
+	return float(e.top)
+
+
+## Véhicules à poser sur l'image : [profondeur, position écran, direction locale (a, b), tête ?]
+static func _vehicles_3d(e: Dictionary, t: float, on: bool) -> Array:
+	var out := []
+	match String(e.vehicle):
+		"coaster":
+			var key := String(_d.id)
+			if not _tracks3d.has(key):
+				var tr := RidePaths.coaster(_d.id, _w, _dp, _d.height)
+				var length := 0.0
+				var pts: Array[Vector2] = tr.pts
+				for i in pts.size():
+					length += pts[i].distance_to(pts[(i + 1) % pts.size()])
+				tr["length"] = length
+				_tracks3d[key] = tr
+			var track: Dictionary = _tracks3d[key]
+			var pos := t * 0.1 if on else 0.22
+			for i in 5:
+				var at := RidePaths.coaster_at(track, pos - i * 0.3 / float(track.length))
+				out.append(_veh(at[0], at[1] + 4.0, at[2], i == 0))
+		"train":
+			var base := t * 0.7 if on else 0.9
+			for i in 4:
+				var ang := base - i * 0.42
+				var q := RidePaths.train_at(_w, _dp, ang)
+				out.append(_veh(q, 3.5, RidePaths.train_at(_w, _dp, ang + 0.05) - q, i == 0))
+		"flume":
+			for i in 3:
+				var ang := (t * 0.5 if on else 0.0) + i * TAU / 3.0
+				var q := RidePaths.flume_at(_w, _dp, ang)
+				out.append(_veh(q, 3.0, RidePaths.flume_at(_w, _dp, ang + 0.05) - q, false))
+		"bumper":
+			for i in 6:
+				var q := RidePaths.bumper_at(_w, _dp, i, t, on)
+				var q2 := RidePaths.bumper_at(_w, _dp, i, t + 0.05, on)
+				out.append(_veh(q, 4.4, q2 - q if on else Vector2(cos(i * 1.3), sin(i * 1.3)), false))
+		"boats":
+			for i in 5:
+				out.append(_veh(RidePaths.boat_at(_w, _dp, i, t, on), 3.5, Vector2.RIGHT, false))
+	out.sort_custom(func(x, y): return x[0] < y[0])
+	return out
+
+
+static func _veh(q: Vector2, h: float, dir: Vector2, lead: bool) -> Array:
+	var wq := lw(q.x, q.y)
+	# Direction monde : même rotation que les positions
+	var wd := lw(q.x + dir.x, q.y + dir.y) - wq
+	return [wq.x + wq.y, lp(q.x, q.y, h), wd, lead]
+
+
+static func _draw_vehicle(e: Dictionary, v: Array, tint: Color) -> void:
+	var wd: Vector2 = v[2]
+	var k := 0
+	if wd.length_squared() > 0.000001:
+		k = posmod(int(round(atan2(wd.y, wd.x) / (PI / 4.0))), 8)
+	var tex: Texture2D = null
+	if v[3]:
+		tex = _tex("veh_%s_lead_%d" % [_d.id, k])
+	if tex == null:
+		tex = _tex("veh_%s_%d" % [_d.id, k])
+	if tex == null:
+		return
+	var sc: float = e.get("veh_scale", 0.5)
+	var sz := tex.get_size() * sc
+	_ci.draw_texture_rect(tex, Rect2(v[1] - sz * 0.5, sz), false, tint)
 
 
 ## Dessine le bâtiment. Renvoie la hauteur (px) du sommet, pour placer les étiquettes.
@@ -79,18 +180,12 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 	_w = d.size.x
 	_dp = d.size.y
 	if use_3d_sprites:
-		var spr := _sprites_for(d.id, _rot)
-		if not spr.is_empty():
-			var frames: Array = spr[0]
-			var idx := int(t * 7.0) % frames.size() if running else 0
-			var tex: Texture2D = frames[idx]
-			var bottom := top_vertex + Vector2(0, (d.size.x + d.size.y) * 16.0)
-			# Image réduite de moitié : filtrage linéaire (le projet est en « plus proche » par défaut)
-			if ci.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR:
-				ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-			var sz := tex.get_size() * SPRITE_SCALE
-			ci.draw_texture_rect(tex, Rect2(bottom - Vector2(sz.x * 0.5, sz.y - SPRITE_ANCHOR), sz), false, tint)
-			return float(spr[1]) - (d.size.x + d.size.y) * 8.0
+		var e := _entry3d(d.id)
+		if not e.is_empty():
+			var top3 := _draw_3d(e, top_vertex, tint, t, running)
+			if top3 >= 0.0:
+				_level_flags(level)
+				return top3
 	_cast_shadow()
 	var top := 40.0
 	match d.art:
@@ -137,13 +232,17 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 		&"enclosure": top = _enclosure()
 		&"rocks": top = _rocks()
 		_: top = _block()
-	# Fanions dorés selon le niveau d'amélioration (sur la façade)
+	_level_flags(level)
+	return top
+
+
+## Fanions dorés selon le niveau d'amélioration (sur la façade)
+static func _level_flags(level: int) -> void:
 	for i in level - 1:
 		var fa := 0.25 + i * 0.35
 		var base := lp(fa, _dp - 0.08, 0)
 		line(base, base + Vector2(0, -24), Color("dfe6e9"), 1.5)
 		poly([base + Vector2(0, -24), base + Vector2(10, -21), base + Vector2(0, -17)], Color("feca57"))
-	return top
 
 
 ## Pas d'ombre portée générique pour ces styles (plats, ou qui dessinent la leur)

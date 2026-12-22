@@ -1,31 +1,28 @@
 extends SceneTree
-## Essai « vraies images » : construit des bâtiments en 3D low-poly avec des formes
-## simples, les éclaire (soleil à gauche, ombres douces) et les photographie avec une
-## caméra orthographique isométrique 2:1, dans les 4 orientations.
-## Les images vont dans assets/sprites3d/<id>_<orientation>[_<image>].png.
+## Rend les bâtiments modélisés en 3D low-poly (tools/models_3d.gd) en images
+## isométriques pour le jeu : soleil à gauche, ombre portée douce, contour sombre,
+## caméra orthographique 2:1. Écrit les images dans assets/sprites3d/ et leurs
+## réglages (images d'animation, recadrage, orientations...) dans manifest.json,
+## que BuildingArt lit pour les afficher.
 ##
 ## Lancement (fenêtre visible : le rendu 3D ne marche pas en --headless) :
-##   godot --path . -s res://tools/render_3d_sprites.gd
-##
-## Convention : images en double résolution (à afficher à 50 %) ; le coin bas de
-## l'emprise au sol est au centre horizontal, à ANCHOR_BOTTOM * 2 pixels du bas.
+##   godot --path . -s res://tools/render_3d_sprites.gd -- [--only=id1,id2]
+## Puis : godot --headless --path . --import  (pour importer les nouvelles images)
+
+const Kit := preload("res://tools/model_kit_3d.gd")
+const Models := preload("res://tools/models_3d.gd")
 
 const OUT := "res://assets/sprites3d"
-const PPU := 45.2548 ## pixels par mètre (une case = 1 m, 64 px de large)
+const PPU := 45.2548 ## pixels par mètre au sol (une case = 1 m, 64 px de large)
 const SS := 2 ## suréchantillonnage (anticrénelage)
-const OUT_SCALE := 2 ## images enregistrées en double résolution (nettes sur écrans denses et en zoom)
-const ANCHOR_BOTTOM := 24
+const ANCHOR_BOTTOM := 24 ## px (à l'écran) entre le coin bas de l'emprise et le bas de l'image
+const LIGHT_DIR := Vector3(0.35, -1.3, -0.9) ## sens de la lumière du soleil
 const OUTLINE := Color(0.13, 0.11, 0.14, 0.9)
-## Voisinage du contour (environ 2 px à double résolution = 1 px à l'écran)
-const RING := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(2, 0), Vector2i(-2, 0),
-	Vector2i(0, 2), Vector2i(0, -2), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]
 
 const TOON := """
 shader_type spatial;
-render_mode diffuse_lambert, specular_disabled;
+render_mode diffuse_lambert, specular_disabled, cull_disabled;
 uniform vec4 albedo : source_color = vec4(1.0);
-uniform float rim = 0.0;
-varying vec3 wnormal;
 void fragment() {
 	// Facettes nettes, façon low-poly
 	NORMAL = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
@@ -35,20 +32,19 @@ void fragment() {
 	ROUGHNESS = 1.0;
 }
 void light() {
-	float nl = dot(NORMAL, LIGHT);
 	// Ombrage doux en deux tons, plus lisible qu'un lambert pur
-	float lit = smoothstep(-0.05, 0.35, nl) * ATTENUATION;
+	float lit = smoothstep(-0.05, 0.35, dot(NORMAL, LIGHT)) * ATTENUATION;
 	DIFFUSE_LIGHT += lit * LIGHT_COLOR / PI;
 }
 """
-
-const LIGHT_DIR := Vector3(0.35, -1.3, -0.9) ## sens de la lumière du soleil
 
 var _shader: Shader
 var _vp: SubViewport
 var _cam: Camera3D
 var _root3d: Node3D
 var _black: StandardMaterial3D
+var _manifest := {}
+var _only: PackedStringArray = []
 
 
 func _initialize() -> void:
@@ -56,12 +52,29 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):
+			_only = a.trim_prefix("--only=").split(",", false)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	var mf := ProjectSettings.globalize_path(OUT.path_join("manifest.json"))
+	if FileAccess.file_exists(mf):
+		_manifest = JSON.parse_string(FileAccess.get_file_as_string(mf))
 	_shader = Shader.new()
 	_shader.code = TOON
 	_setup_stage()
-	await _render_building("carousel", Vector2i(2, 2), 8, _build_carousel)
-	await _render_building("icecream", Vector2i(1, 1), 1, _build_icecream)
+	var models := Models.new()
+	for d in Catalog.all():
+		if not _only.is_empty() and not String(d.id) in _only:
+			continue
+		var spec: Dictionary = models.spec(d)
+		if spec.is_empty():
+			continue
+		await _render_building(d, spec)
+		if spec.has("vehicle_build"):
+			await _render_vehicle(d, spec)
+		var f := FileAccess.open(mf, FileAccess.WRITE)
+		f.store_string(JSON.stringify(_manifest, "\t", true))
+		f.close()
 	print("Sprites 3D écrits dans ", ProjectSettings.globalize_path(OUT))
 	quit()
 
@@ -90,6 +103,7 @@ func _setup_stage() -> void:
 	sun.look_at_from_position(Vector3.ZERO, LIGHT_DIR, Vector3.UP)
 	_cam = Camera3D.new()
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_cam.far = 200.0
 	_vp.add_child(_cam)
 	_root3d = Node3D.new()
 	_vp.add_child(_root3d)
@@ -99,46 +113,197 @@ func _setup_stage() -> void:
 	_black.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
-## Rend un bâtiment dans ses 4 orientations (et `frames` images d'animation).
-func _render_building(id: String, size: Vector2i, frames: int, builder: Callable) -> void:
-	var w := int((size.x + size.y) * 32 + 64)
-	var h := int(w * 1.15)
-	_vp.size = Vector2i(w, h) * SS * OUT_SCALE
-	_cam.size = float(h) / PPU
+func _kit(d: BuildingData, parent: Node3D, t: float, on: bool) -> RefCounted:
+	var k := Kit.new()
+	k.root = parent
+	k.w = d.size.x
+	k.dp = d.size.y
+	k.t = t
+	k.on = on
+	k.d = d
+	k.shader = _shader
+	k.rng.seed = hash(d.id)
+	return k
+
+
+## Rend un bâtiment : orientations utiles × images d'animation (+ image à l'arrêt)
+func _render_building(d: BuildingData, spec: Dictionary) -> void:
+	var frames: int = spec.get("frames", 1)
+	var rots: Array = spec.get("rots", [0, 1, 2, 3])
+	var idle: bool = spec.get("idle", false) and frames > 1
+	var out_scale: int = spec.get("scale", 2 if frames == 1 else 1)
+	var builder: Callable = spec.build
+	var over: Callable = spec.get("over", Callable())
+	# Toile assez grande pour le bâtiment, sa hauteur et son ombre (recadrée ensuite)
+	var tall: float = spec.get("tall", 80.0)
+	var w := int(maxi(d.size.x, d.size.y) * 64 + 110 + tall * 0.7)
+	var h := int(ANCHOR_BOTTOM + (d.size.x + d.size.y) * 16 + tall + 70)
+	var offsets := {}
+	var top := 0.0
+	var done := {}
 	for rot in 4:
+		var r: int = rots[rot]
+		if done.has(r):
+			continue
+		done[r] = true
+		var imgs: Array[Image] = []
+		var names: Array[String] = []
+		var over_imgs: Array[Image] = []
+		var shots := []
 		for f in frames:
-			for c in _root3d.get_children():
-				c.free()
-			var pivot := Node3D.new()
-			_root3d.add_child(pivot)
-			pivot.position = Vector3(size.x * 0.5, 0, size.y * 0.5)
-			pivot.rotation.y = rot * PI * 0.5
-			builder.call(pivot, float(f) / frames)
-			# Copie écrasée au sol dans le sens de la lumière : l'ombre portée
-			var flat := Node3D.new()
-			_root3d.add_child(flat)
-			flat.transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(-LIGHT_DIR.x / LIGHT_DIR.y, 0.0005, -LIGHT_DIR.z / LIGHT_DIR.y), Vector3(0, 0, 1)), Vector3.ZERO)
-			var pivot2 := Node3D.new()
-			flat.add_child(pivot2)
-			pivot2.transform = pivot.transform
-			builder.call(pivot2, float(f) / frames)
-			_blacken(pivot2)
-			# Caméra : élévation 30° (losanges 2:1), azimut 45°, visée sur le coin bas
-			var anchor := Vector3(size.x, 0, size.y)
-			var dir := Vector3(1, tan(deg_to_rad(30.0)) * sqrt(2.0), 1).normalized()
-			_cam.look_at_from_position(anchor + dir * 20.0, anchor, Vector3.UP)
-			_cam.v_offset = (h * 0.5 - ANCHOR_BOTTOM) / PPU
-			pivot.visible = false
-			await _frames(3)
-			var full := _vp.get_texture().get_image()
-			pivot.visible = true
-			flat.visible = false
-			await _frames(3)
-			var mask := _vp.get_texture().get_image()
-			var img := _compose(full, mask, w * OUT_SCALE, h * OUT_SCALE)
-			var name := "%s_%d" % [id, rot] + ("_%d" % f if frames > 1 else "")
-			img.save_png(ProjectSettings.globalize_path(OUT.path_join(name + ".png")))
-	print("  ", id)
+			shots.append([float(f) / frames, true, "%s_%d_%d" % [d.id, r, f]])
+		if idle:
+			shots.append([0.0, false, "%s_%d_idle" % [d.id, r]])
+		for s in shots:
+			var tt: float = s[0]
+			var on: bool = s[1]
+			var ob := Callable()
+			if over.is_valid():
+				ob = func(parent: Node3D) -> void: over.call(_kit(d, parent, tt, on))
+			var res: Array = await _shoot(d, r, w, h, out_scale, func(parent: Node3D) -> void:
+				builder.call(_kit(d, parent, tt, on)), ob)
+			imgs.append(res[0])
+			top = maxf(top, res[1])
+			if res[2] != null:
+				over_imgs.append(res[2])
+			names.append(s[2])
+		# Recadrage commun à toutes les images de cette orientation
+		var rect := Rect2i()
+		for img in imgs:
+			var u := img.get_used_rect()
+			rect = u if rect.size == Vector2i.ZERO else rect.merge(u)
+		for img in over_imgs:
+			var u2 := img.get_used_rect()
+			if u2.size != Vector2i.ZERO:
+				rect = rect.merge(u2)
+		rect = rect.grow(1).intersection(Rect2i(Vector2i.ZERO, imgs[0].get_size()))
+		offsets[str(r)] = [rect.position.x, rect.position.y]
+		for i in imgs.size():
+			imgs[i].get_region(rect).save_png(ProjectSettings.globalize_path(OUT.path_join(names[i] + ".png")))
+			if i < over_imgs.size():
+				over_imgs[i].get_region(rect).save_png(ProjectSettings.globalize_path(OUT.path_join(names[i] + "_over.png")))
+	var entry := {
+		"frames": frames, "fps": spec.get("fps", 8.0), "rots": rots, "idle": idle,
+		"scale": 1.0 / out_scale, "canvas": [w * out_scale, h * out_scale], "anchor": ANCHOR_BOTTOM * out_scale,
+		"off": offsets, "top": top,
+	}
+	entry["over"] = over.is_valid()
+	for key in ["vehicle", "sign", "over_depth"]:
+		if spec.has(key):
+			entry[key] = spec[key]
+	_manifest[String(d.id)] = entry
+	print("  ", d.id, "  (", frames, " image(s) × ", done.size(), " orientation(s))")
+
+
+## Prend une image : construit la scène, pose la caméra, rend l'ombre puis le modèle.
+## Renvoie [image, hauteur du sommet au-dessus du centre de l'emprise (px écran)].
+func _shoot(d: BuildingData, r: int, w: int, h: int, out_scale: int, build: Callable, over: Callable) -> Array:
+	for c in _root3d.get_children():
+		c.free()
+	var fp := d.footprint(r)
+	var pivot := Node3D.new()
+	_root3d.add_child(pivot)
+	pivot.position = Vector3(fp.x * 0.5, 0, fp.y * 0.5)
+	pivot.rotation.y = r * PI * 0.5
+	var base_n := Node3D.new()
+	pivot.add_child(base_n)
+	build.call(base_n)
+	var over_n := Node3D.new()
+	pivot.add_child(over_n)
+	if over.is_valid():
+		over.call(over_n)
+	var both := func(parent: Node3D) -> void:
+		build.call(parent)
+		if over.is_valid():
+			over.call(parent)
+	var flat := _flat_copy(pivot, both)
+	var anchor := Vector3(fp.x, 0, fp.y)
+	_vp.size = Vector2i(w, h) * SS * out_scale
+	_cam.size = float(h) / PPU
+	var dir := Vector3(1, tan(deg_to_rad(30.0)) * sqrt(2.0), 1).normalized()
+	_cam.look_at_from_position(anchor + dir * 40.0, anchor, Vector3.UP)
+	_cam.v_offset = (h * 0.5 - ANCHOR_BOTTOM) / PPU
+	pivot.visible = false
+	await _frames(2)
+	var sh := _vp.get_texture().get_image()
+	pivot.visible = true
+	over_n.visible = false
+	flat.visible = false
+	await _frames(2)
+	var model := _vp.get_texture().get_image()
+	var over_img: Image = null
+	if over.is_valid():
+		base_n.visible = false
+		over_n.visible = true
+		await _frames(2)
+		var om := _vp.get_texture().get_image()
+		over_img = _compose(Image.create(om.get_width(), om.get_height(), false, Image.FORMAT_RGBA8), om, w * out_scale, h * out_scale, out_scale)
+	var ow := w * out_scale
+	var oh := h * out_scale
+	var mask := model.duplicate() as Image
+	var img := _compose(sh, model, ow, oh, out_scale)
+	# Sommet : première ligne opaque du modèle
+	mask.convert(Image.FORMAT_RGBA8)
+	mask.resize(ow, oh, Image.INTERPOLATE_BILINEAR)
+	var first := oh
+	for y in oh:
+		for x in range(0, ow, 2):
+			if mask.get_pixel(x, y).a > 0.6:
+				first = y
+				break
+		if first < oh:
+			break
+	var top := (oh - ANCHOR_BOTTOM * out_scale - first) / float(out_scale) - (fp.x + fp.y) * 8.0
+	return [img, top, over_img]
+
+
+## Copie écrasée au sol dans le sens de la lumière : l'ombre portée
+func _flat_copy(pivot: Node3D, build: Callable) -> Node3D:
+	var flat := Node3D.new()
+	_root3d.add_child(flat)
+	flat.transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(-LIGHT_DIR.x / LIGHT_DIR.y, 0.0005, -LIGHT_DIR.z / LIGHT_DIR.y), Vector3(0, 0, 1)), Vector3.ZERO)
+	var p2 := Node3D.new()
+	flat.add_child(p2)
+	p2.transform = pivot.transform
+	build.call(p2)
+	_blacken(p2)
+	return flat
+
+
+## Véhicules (wagons, bûches, autos...) : 8 directions, posés par le jeu sur leur tracé.
+## L'origine du véhicule est au centre de l'image.
+func _render_vehicle(d: BuildingData, spec: Dictionary) -> void:
+	for which in ["", "lead_"]:
+		var key := "vehicle_build" if which == "" else "vehicle_lead_build"
+		if spec.has(key):
+			await _render_vehicle_set(d, spec[key], which)
+	_manifest[String(d.id)]["veh_scale"] = 0.5
+
+
+func _render_vehicle_set(d: BuildingData, veh: Callable, which: String) -> void:
+	var w := 64
+	var h := 64
+	var out_scale := 2
+	for k in 8:
+		for c in _root3d.get_children():
+			c.free()
+		var pivot := Node3D.new()
+		_root3d.add_child(pivot)
+		pivot.rotation.y = -k * PI / 4.0
+		var kit := _kit(d, pivot, 0.0, true)
+		kit.w = 0.0
+		kit.dp = 0.0
+		veh.call(kit)
+		_vp.size = Vector2i(w, h) * SS * out_scale
+		_cam.size = float(h) / PPU
+		var dir := Vector3(1, tan(deg_to_rad(30.0)) * sqrt(2.0), 1).normalized()
+		_cam.look_at_from_position(dir * 40.0, Vector3.ZERO, Vector3.UP)
+		_cam.v_offset = 0.0
+		await _frames(2)
+		var model := _vp.get_texture().get_image()
+		var empty := Image.create(w * out_scale * SS, h * out_scale * SS, false, Image.FORMAT_RGBA8)
+		var img := _compose(empty, model, w * out_scale, h * out_scale, out_scale)
+		img.save_png(ProjectSettings.globalize_path(OUT.path_join("veh_%s_%s%d.png" % [d.id, which, k])))
 
 
 func _blacken(n: Node) -> void:
@@ -158,203 +323,56 @@ func _frames(n: int) -> void:
 ## et ajoute un contour sombre autour de sa silhouette (pas autour de l'ombre).
 ## shadow_pass : l'ombre seule (copie du bâtiment écrasée au sol, en noir) ;
 ## model : le bâtiment seul sur fond transparent.
-func _compose(shadow_pass: Image, model: Image, w: int, h: int) -> Image:
+func _compose(shadow_pass: Image, model: Image, w: int, h: int, out_scale: int) -> Image:
 	shadow_pass.convert(Image.FORMAT_RGBA8)
 	model.convert(Image.FORMAT_RGBA8)
 	# Réduire puis agrandir : ombre aux bords doux
-	shadow_pass.resize(w / 4, h / 4, Image.INTERPOLATE_BILINEAR)
+	shadow_pass.resize(maxi(1, w / (2 * out_scale)), maxi(1, h / (2 * out_scale)), Image.INTERPOLATE_BILINEAR)
 	shadow_pass.resize(w, h, Image.INTERPOLATE_BILINEAR)
 	model.resize(w, h, Image.INTERPOLATE_LANCZOS)
-	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var shade := Color(0.05, 0.09, 0.04)
+	var ring: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	if out_scale >= 2:
+		ring.append_array([Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2),
+			Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)])
+	var md := model.get_data()
+	var sd := shadow_pass.get_data()
+	var od := PackedByteArray()
+	od.resize(w * h * 4)
 	for y in h:
 		for x in w:
-			var m := model.get_pixel(x, y)
-			var s := shadow_pass.get_pixel(x, y).a
-			var dst := Color(shade, s * 0.34)
-			if m.a < 0.5:
+			var i := (y * w + x) * 4
+			var ma := md[i + 3] / 255.0
+			var s := sd[i + 3] / 255.0 * 0.34
+			if ma <= 0.0 and s <= 0.003:
+				# Rien ici, sauf peut-être le contour
+				var near0 := 0.0
+				for dd in ring:
+					var qx := x + dd.x
+					var qy := y + dd.y
+					if qx >= 0 and qy >= 0 and qx < w and qy < h:
+						near0 = maxf(near0, md[(qy * w + qx) * 4 + 3] / 255.0)
+				if near0 > 0.5:
+					od[i] = int(OUTLINE.r * 255.0)
+					od[i + 1] = int(OUTLINE.g * 255.0)
+					od[i + 2] = int(OUTLINE.b * 255.0)
+					od[i + 3] = int(OUTLINE.a * near0 * 255.0)
+				continue
+			# Couleur de fond : ombre, puis contour éventuel
+			var bc := Color(shade, s)
+			if ma < 0.5:
 				var near := 0.0
-				for d in RING:
-					var q: Vector2i = Vector2i(x, y) + d
-					if q.x >= 0 and q.y >= 0 and q.x < w and q.y < h:
-						near = maxf(near, model.get_pixel(q.x, q.y).a)
+				for dd in ring:
+					var qx := x + dd.x
+					var qy := y + dd.y
+					if qx >= 0 and qy >= 0 and qx < w and qy < h:
+						near = maxf(near, md[(qy * w + qx) * 4 + 3] / 255.0)
 				if near > 0.5:
-					dst = dst.blend(Color(OUTLINE, OUTLINE.a * near))
-			out.set_pixel(x, y, dst.blend(m))
-	return out
-
-
-# --- Petite boîte à outils de modélisation -----------------------------------------
-
-func _mat(col: Color) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = _shader
-	m.set_shader_parameter("albedo", col)
-	return m
-
-
-func _add(parent: Node3D, mesh: Mesh, col: Color, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = _mat(col)
-	mi.position = pos
-	mi.rotation = rot
-	parent.add_child(mi)
-	return mi
-
-
-func _box(parent: Node3D, size: Vector3, col: Color, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
-	var m := BoxMesh.new()
-	m.size = size
-	return _add(parent, m, col, pos, rot)
-
-
-func _cyl(parent: Node3D, r_top: float, r_bot: float, hgt: float, segs: int, col: Color, pos: Vector3) -> MeshInstance3D:
-	var m := CylinderMesh.new()
-	m.top_radius = r_top
-	m.bottom_radius = r_bot
-	m.height = hgt
-	m.radial_segments = segs
-	m.rings = 1
-	return _add(parent, m, col, pos)
-
-
-func _ball(parent: Node3D, r: float, col: Color, pos: Vector3, segs := 10) -> MeshInstance3D:
-	var m := SphereMesh.new()
-	m.radius = r
-	m.height = r * 2.0
-	m.radial_segments = segs
-	m.rings = segs / 2
-	return _add(parent, m, col, pos)
-
-
-## Cône (ou tronc de cône) à rayures, couleurs par sommet
-func _striped_cone(parent: Node3D, r_bot: float, r_top: float, hgt: float, segs: int, cols: Array, pos: Vector3) -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in segs:
-		var a0 := TAU * i / segs
-		var a1 := TAU * (i + 1) / segs
-		var c: Color = cols[i % cols.size()]
-		var b0 := Vector3(cos(a0) * r_bot, 0, sin(a0) * r_bot)
-		var b1 := Vector3(cos(a1) * r_bot, 0, sin(a1) * r_bot)
-		var t0 := Vector3(cos(a0) * r_top, hgt, sin(a0) * r_top)
-		var t1 := Vector3(cos(a1) * r_top, hgt, sin(a1) * r_top)
-		for v in [b0, b1, t0, b1, t1, t0]:
-			st.set_color(c)
-			st.add_vertex(v)
-	var mesh := st.commit()
-	var mi := _add(parent, mesh, Color.WHITE, pos)
-	(mi.material_override as ShaderMaterial).set_shader_parameter("albedo", Color.WHITE)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	return mi
-
-
-# --- Modèles -----------------------------------------------------------------------
-
-const ORANGE := Color("e8792b")
-const CREAM := Color("fff1dc")
-const GOLD := Color("f2c14e")
-const RED := Color("e0483e")
-const TEAL := Color("2ec4b6")
-const PINK := Color("ff8fb1")
-const WOOD := Color("9a6a43")
-
-
-## Manège : plateau, chevaux qui montent et descendent, toit rayé à lambrequins.
-## t : avancement de l'animation (0..1), un sixième de tour.
-func _build_carousel(p: Node3D, t: float) -> void:
-	# Socle fixe : marches et dallage
-	_cyl(p, 0.98, 1.0, 0.08, 16, Color("d9c7a3"), Vector3(0, 0.04, 0))
-	var spin := Node3D.new()
-	p.add_child(spin)
-	spin.rotation.y = t * TAU / 6.0
-	_cyl(spin, 0.9, 0.9, 0.1, 18, CREAM, Vector3(0, 0.13, 0))
-	_cyl(spin, 0.92, 0.92, 0.04, 18, GOLD, Vector3(0, 0.1, 0))
-	# Colonne centrale décorée
-	_cyl(spin, 0.2, 0.24, 0.85, 10, Color("ffd6a5"), Vector3(0, 0.6, 0))
-	_cyl(spin, 0.26, 0.26, 0.08, 10, GOLD, Vector3(0, 0.22, 0))
-	_cyl(spin, 0.24, 0.24, 0.06, 10, RED, Vector3(0, 1.0, 0))
-	# Chevaux
-	var horse_cols := [Color("fbf7f0"), Color("7a4a2b"), Color("f2f2f2"), Color("3c2a21"), Color("f0d9b5"), Color("6b6b6b")]
-	for i in 6:
-		var a := TAU * i / 6.0 + PI / 6.0
-		var r := 0.62
-		var bob := sin(t * PI + i * PI) * 0.07
-		var hp := Vector3(cos(a) * r, 0.0, sin(a) * r)
-		_cyl(spin, 0.018, 0.018, 0.95, 6, GOLD, hp + Vector3(0, 0.66, 0))
-		var horse := Node3D.new()
-		spin.add_child(horse)
-		horse.position = hp + Vector3(0, 0.5 + bob, 0)
-		horse.rotation.y = -a # tangent au cercle
-		var hc: Color = horse_cols[i]
-		_box(horse, Vector3(0.1, 0.12, 0.3), hc, Vector3.ZERO)
-		_box(horse, Vector3(0.08, 0.16, 0.08), hc, Vector3(0, 0.1, 0.14), Vector3(-0.5, 0, 0))
-		_box(horse, Vector3(0.07, 0.07, 0.13), hc, Vector3(0, 0.18, 0.2))
-		_box(horse, Vector3(0.11, 0.03, 0.12), [RED, TEAL, PINK][i % 3], Vector3(0, 0.07, -0.02))
-		for lx in [-0.035, 0.035]:
-			_box(horse, Vector3(0.03, 0.14, 0.03), hc.darkened(0.1), Vector3(lx, -0.11, 0.1), Vector3(0.6, 0, 0))
-			_box(horse, Vector3(0.03, 0.14, 0.03), hc.darkened(0.1), Vector3(lx, -0.11, -0.11), Vector3(-0.6, 0, 0))
-	# Toit : cône rayé, bandeau, lambrequins
-	var roof_y := 1.08
-	_cyl(spin, 0.98, 0.98, 0.12, 18, ORANGE, Vector3(0, roof_y + 0.06, 0))
-	_cyl(spin, 1.0, 1.0, 0.03, 18, GOLD, Vector3(0, roof_y + 0.13, 0))
-	_striped_cone(spin, 1.02, 0.06, 0.55, 12, [ORANGE, CREAM], Vector3(0, roof_y + 0.14, 0))
-	for i in 18:
-		var a := TAU * (i + 0.5) / 18.0
-		var tab := _box(spin, Vector3(0.3, 0.09, 0.02), CREAM if i % 2 == 0 else ORANGE,
-			Vector3(cos(a) * 0.985, roof_y - 0.03, sin(a) * 0.985))
-		tab.rotation.y = -a + PI / 2.0
-	# Petites ampoules sous le bandeau
-	for i in 18:
-		var a := TAU * i / 18.0
-		_ball(spin, 0.025, Color("fff7c2"), Vector3(cos(a) * 1.0, roof_y + 0.06, sin(a) * 1.0), 6)
-	# Épi de faîtage et fanion
-	_ball(spin, 0.07, GOLD, Vector3(0, roof_y + 0.72, 0), 8)
-	_cyl(spin, 0.012, 0.012, 0.25, 4, Color("6d4c33"), Vector3(0, roof_y + 0.85, 0))
-	_box(spin, Vector3(0.14, 0.08, 0.01), RED, Vector3(0.07, roof_y + 0.93, 0))
-
-
-## Glacier : kiosque crème à soubassement rose, store rayé, gros cornet sur le toit,
-## ardoise du menu et petite table à parasol. Façade vers +z.
-func _build_icecream(p: Node3D, _t: float) -> void:
-	_box(p, Vector3(0.92, 0.04, 0.92), Color("e3d3b2"), Vector3(0, 0.02, 0))
-	# Corps
-	_box(p, Vector3(0.74, 0.52, 0.5), CREAM, Vector3(-0.04, 0.3, -0.14))
-	_box(p, Vector3(0.76, 0.12, 0.52), PINK, Vector3(-0.04, 0.1, -0.14))
-	for i in 5:
-		_box(p, Vector3(0.012, 0.36, 0.012), Color("f2d6c4"), Vector3(-0.38 + i * 0.17, 0.36, 0.115))
-	# Comptoir et bacs de glace
-	_box(p, Vector3(0.74, 0.05, 0.16), Color("fbf8f2"), Vector3(-0.04, 0.34, 0.17))
-	_box(p, Vector3(0.7, 0.3, 0.12), Color("ffc2d4"), Vector3(-0.04, 0.17, 0.17))
-	for i in 4:
-		_box(p, Vector3(0.12, 0.035, 0.08), [Color("ffb3c7"), Color("fff4b8"), Color("8b5a3c"), Color("b8f2c8")][i],
-			Vector3(-0.3 + i * 0.17, 0.375, 0.17))
-	_box(p, Vector3(0.62, 0.2, 0.02), Color("4b3a4f"), Vector3(-0.04, 0.47, 0.115))
-	# Store rayé incliné, avec lambrequins
-	var aw := Node3D.new()
-	p.add_child(aw)
-	aw.position = Vector3(-0.04, 0.62, 0.12)
-	aw.rotation.x = 0.5
-	for i in 7:
-		var c := PINK if i % 2 == 0 else Color("fffafa")
-		_box(aw, Vector3(0.115, 0.02, 0.3), c, Vector3(-0.345 + i * 0.115, 0, 0.13))
-		var tab := _box(aw, Vector3(0.105, 0.06, 0.015), c, Vector3(-0.345 + i * 0.115, -0.035, 0.28))
-		tab.rotation.x = -0.5
-	# Toit et gros cornet
-	_box(p, Vector3(0.8, 0.05, 0.58), Color("f4a7bb"), Vector3(-0.04, 0.585, -0.14))
-	_box(p, Vector3(0.82, 0.02, 0.6), Color("fbe3ea"), Vector3(-0.04, 0.615, -0.14))
-	_cyl(p, 0.14, 0.0, 0.36, 8, Color("d79a55"), Vector3(-0.06, 0.8, -0.16))
-	_ball(p, 0.16, PINK, Vector3(-0.06, 1.04, -0.16), 10)
-	_ball(p, 0.13, Color("fff4d6"), Vector3(-0.03, 1.2, -0.14), 10)
-	_ball(p, 0.035, RED, Vector3(-0.02, 1.35, -0.13), 6)
-	# Ardoise du menu
-	var board := _box(p, Vector3(0.14, 0.2, 0.02), Color("2f3b3a"), Vector3(-0.36, 0.13, 0.36))
-	board.rotation.x = -0.2
-	_box(p, Vector3(0.1, 0.012, 0.022), Color("fff4d6"), Vector3(-0.36, 0.17, 0.372))
-	_box(p, Vector3(0.08, 0.012, 0.022), Color("ffb3c7"), Vector3(-0.36, 0.12, 0.38))
-	# Petite table et parasol
-	_cyl(p, 0.1, 0.1, 0.02, 10, Color("fbf8f2"), Vector3(0.3, 0.22, 0.3))
-	_cyl(p, 0.012, 0.012, 0.22, 4, Color("8a8a8a"), Vector3(0.3, 0.11, 0.3))
-	_cyl(p, 0.012, 0.012, 0.5, 4, Color("e8e2d6"), Vector3(0.3, 0.45, 0.3))
-	_striped_cone(p, 0.22, 0.01, 0.1, 8, [TEAL, Color("fffafa")], Vector3(0.3, 0.62, 0.3))
+					bc = bc.blend(Color(OUTLINE, OUTLINE.a * near))
+			var mc := Color(md[i] / 255.0, md[i + 1] / 255.0, md[i + 2] / 255.0, ma)
+			var oc := bc.blend(mc)
+			od[i] = int(oc.r * 255.0)
+			od[i + 1] = int(oc.g * 255.0)
+			od[i + 2] = int(oc.b * 255.0)
+			od[i + 3] = int(oc.a * 255.0)
+	return Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, od)
