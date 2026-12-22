@@ -31,6 +31,12 @@ var _job_building: Building
 var _work_left := 0.0
 var _think := 0.0
 var _offset := Vector2(randf_range(-6, 6), randf_range(-2, 2))
+## Apparence (purement visuelle)
+var _look: Dictionary
+var _dir := Vector2(1, 1)
+var _phase := 0.0
+var _moving := false
+var _last_pos := Vector2.ZERO
 
 
 func setup(w: IsoWorld, r: Role, start: Vector2i) -> void:
@@ -63,6 +69,12 @@ func _process(delta: float) -> void:
 			_work_left -= delta
 			if _work_left <= 0.0:
 				_finish_job()
+	var d := position - _last_pos
+	_last_pos = position
+	_moving = d.length_squared() > 0.0001
+	if _moving:
+		_dir = d.normalized()
+		_phase += delta * 11.0
 	queue_redraw()
 
 
@@ -292,11 +304,19 @@ func _draw() -> void:
 		return
 	var col: Color = {Role.CLEANER: Color("0984e3"), Role.KEEPER: Color("6ab04c"), Role.MECHANIC: Color("d63031"),
 		Role.SECURITY: Color("2d3436")}[role]
-	draw_circle(Vector2(0, 0), 3.5, Color(0, 0, 0, 0.3))
-	draw_rect(Rect2(-3, -12, 6, 9), col)
-	draw_circle(Vector2(0, -15), 3.2, Color("f5cba7"))
-	# Casquette
-	draw_rect(Rect2(-3.5, -19, 7, 2.5), col.darkened(0.3))
+	if _look.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(get_instance_id())
+		_look = PersonArt.random_look(rng, "", col)
+		# Tenue d'employé : uniforme de la couleur du métier et casquette assortie
+		_look.shirt = col
+		_look.pants = col.darkened(0.45)
+		_look.skirt = false
+		_look.hat = "cap"
+		_look.hat_color = col.darkened(0.25) if role != Role.SECURITY else Color("1e272e")
+		_look.height = 1.02
+	PersonArt.shadow(self, Vector2.ZERO, 3.6)
+	PersonArt.draw(self, _look, Vector2.ZERO, _dir, _phase, _moving)
 	if state == State.WORKING:
 		var t := Time.get_ticks_msec() / 120.0
 		draw_line(Vector2(4, -8), Vector2(4 + cos(t) * 5, -8 + sin(t) * 3), Color.WHITE, 1.5)

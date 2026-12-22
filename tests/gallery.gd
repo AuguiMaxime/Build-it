@@ -15,6 +15,7 @@ extends Node
 var _out := ""
 var _only: PackedStringArray = []
 var _zoom := 2.0
+var _sprites3d := false
 var _running := true
 var _scene := false
 
@@ -71,6 +72,8 @@ func _parse_args() -> void:
 			_running = false
 		elif a == "--scene":
 			_scene = true
+		elif a == "--sprites3d":
+			_sprites3d = true
 
 
 func _place(world: IsoWorld, d: BuildingData, at: Vector2i, rot: int) -> void:
@@ -201,9 +204,45 @@ func _park_scene(world: IsoWorld, cam: TouchCamera) -> void:
 		if absi(q.y - cy) < 3 and absi(q.x - cx) < 10:
 			continue
 		_place(world, Catalog.get_by_id(&"tree" if rng.randf() < 0.85 else &"hedge"), q, 0)
+	# Visiteurs et employés répartis sur les allées
+	var path_cells: Array[Vector2i] = []
+	for x in range(cx - 9, cx + 10):
+		path_cells.append(Vector2i(x, cy))
+	for y in range(cy - 7, cy + 8):
+		path_cells.append(Vector2i(cx, y))
+	for i in 46:
+		world.spawn_visitor(true)
+		var v: Node2D = world.objects.get_child(world.objects.get_child_count() - 1)
+		var q: Vector2i = path_cells[rng.randi_range(0, path_cells.size() - 1)]
+		v.cell = q
+		v.position = world.cell_center(q) + v._offset
+		v._last_pos = v.position
+	for r in [Staff.Role.CLEANER, Staff.Role.MECHANIC, Staff.Role.SECURITY]:
+		var st := Staff.new()
+		st.setup(world, r, path_cells[rng.randi_range(0, path_cells.size() - 1)])
+		world.objects.add_child(st)
+		world.staff.append(st)
 	cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -40)
 	cam.zoom = Vector2(_zoom, _zoom)
 	await _shot("scene_parc")
+	cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -10)
+	cam.zoom = Vector2(4.5, 4.5)
+	await _shot("scene_visiteurs")
+	if _sprites3d:
+		# Comparaison dessin en code / sprites 3D, mêmes cadrages
+		cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(48, -70)
+		cam.zoom = Vector2(3.0, 3.0)
+		await _shot("compare_code")
+		BuildingArt.use_3d_sprites = true
+		for b in world.buildings:
+			b.queue_redraw()
+		await _shot("compare_3d")
+		cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -40)
+		cam.zoom = Vector2(_zoom, _zoom)
+		await _shot("scene_parc_3d")
+		BuildingArt.use_3d_sprites = false
+		for b in world.buildings:
+			b.queue_redraw()
 	# Vue plus large : bord de la carte, socle et mer
 	cam.position = world.cell_center(Vector2i(IsoWorld.MAP_SIZE.x - 8, IsoWorld.MAP_SIZE.y - 8))
 	cam.zoom = Vector2(0.6, 0.6)

@@ -83,6 +83,13 @@ var _visited: Dictionary = {} ## id -> nb de fois
 var _complained: Dictionary = {}
 var _offset: Vector2
 var _shirt: Color
+## Apparence (purement visuelle)
+var _look: Dictionary
+var _kid_look: Dictionary
+var _dir := Vector2(1, 1)
+var _phase := 0.0
+var _moving := false
+var _last_pos := Vector2.ZERO
 
 
 func setup(w: IsoWorld, start: Vector2i) -> void:
@@ -105,6 +112,7 @@ func setup(w: IsoWorld, start: Vector2i) -> void:
 	_max_stay = randf_range(0.45, 1.0) * MAX_STAY
 	_offset = Vector2(randf_range(-8, 8), randf_range(-3, 3))
 	_shirt = Color(p.color).lerp(Color.from_hsv(randf(), 0.6, 0.9), 0.4)
+	_make_look()
 	position = world.cell_center(cell) + _offset
 	var over := GameState.effective_entry_fee() - GameState.fair_entry_fee()
 	if GameState.campaign_active("gratuit") > 0:
@@ -190,6 +198,7 @@ func _process(delta: float) -> void:
 	if state == State.IDLE or state == State.WALKING:
 		if happiness < 12.0 or _stay > _max_stay or cash <= 1:
 			_leave()
+	_update_anim(delta)
 	queue_redraw()
 
 
@@ -514,7 +523,27 @@ func on_building_removed(_b: Building, penalty := 8.0) -> void:
 	_go_idle()
 
 
-# --- Rendu placeholder ---------------------------------------------------------------
+# --- Rendu ---------------------------------------------------------------------
+
+func _make_look() -> void:
+	# Générateur à part : l'apparence ne change pas le hasard du jeu
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(get_instance_id())
+	_look = PersonArt.random_look(rng, profile, _shirt)
+	if _look.child:
+		_kid_look = PersonArt.child_look(rng, _look)
+	_phase = rng.randf() * TAU
+	_last_pos = position
+
+
+func _update_anim(delta: float) -> void:
+	var d := position - _last_pos
+	_last_pos = position
+	_moving = d.length_squared() > 0.0001 and delta > 0.0
+	if _moving:
+		_dir = d.normalized()
+		_phase += delta * 11.0
+
 
 func _draw() -> void:
 	draw_set_transform(Vector2(0, -_lift))
@@ -522,11 +551,25 @@ func _draw() -> void:
 		var r := 7.0 + sin(Time.get_ticks_msec() / 150.0) * 1.5
 		draw_arc(Vector2(0, -2), r, 0, TAU, 24, UiTheme.ACCENT, 2.0)
 		draw_arc(Vector2(0, -2), r + 3, 0, TAU, 24, Color(UiTheme.ACCENT, 0.4), 1.5)
-	draw_circle(Vector2(0, 0), 3.0, Color(0, 0, 0, 0.25))
-	draw_rect(Rect2(-2.5, -11, 5, 8), _shirt)
-	draw_circle(Vector2(0, -14), 3.0, Color("f5cba7").lerp(Color("9be15d"), clampf((nausea - 30.0) / 40.0, 0.0, 0.8)))
-	if has_trash:
-		draw_rect(Rect2(2.5, -8, 2.5, 3), Color.WHITE)
+	if _look.is_empty():
+		_make_look()
+	var sick := Color.WHITE.lerp(Color("9be15d"), clampf((nausea - 30.0) / 40.0, 0.0, 0.8))
+	# L'enfant marche à côté de l'adulte, du côté de la caméra
+	var kid_at := Vector2(-_dir.y, _dir.x) * 5.0
+	if kid_at.y < 0:
+		kid_at = -kid_at
+	if not _kid_look.is_empty():
+		PersonArt.shadow(self, kid_at, 2.4)
+	PersonArt.shadow(self, Vector2.ZERO, 3.4)
+	if not _kid_look.is_empty() and kid_at.y < 1.0:
+		PersonArt.draw(self, _kid_look, kid_at, _dir, _phase + 1.3, _moving)
+	PersonArt.draw(self, _look, Vector2.ZERO, _dir, _phase, _moving, sick, has_trash)
+	if not _kid_look.is_empty() and kid_at.y >= 1.0:
+		PersonArt.draw(self, _kid_look, kid_at, _dir, _phase + 1.3, _moving)
 	# Petite bulle d'humeur
 	var mood := Color.RED.lerp(Color.GREEN, happiness / 100.0)
-	draw_circle(Vector2(0, -21), 1.8, mood)
+	# Discrète quand tout va bien, bien visible quand ça ne va pas
+	var a := lerpf(1.0, 0.4, clampf((happiness - 45.0) / 40.0, 0.0, 1.0))
+	var top := -24.0 * float(_look.height)
+	draw_circle(Vector2(0, top), 2.2, Color(0.1, 0.1, 0.12, 0.6 * a))
+	draw_circle(Vector2(0, top), 1.6, Color(mood, a))

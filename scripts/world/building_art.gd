@@ -28,6 +28,45 @@ static var _w: float ## largeur locale (a)
 static var _dp: float ## profondeur locale (b)
 
 
+## Essai « vraies images » : sprites rendus en 3D (tools/render_3d_sprites.gd).
+## Désactivé par défaut ; la galerie l'active avec --sprites3d pour comparer.
+static var use_3d_sprites := false
+static var _sprite_cache := {}
+const SPRITES_3D := "res://assets/sprites3d/"
+const SPRITE_ANCHOR := 24 ## px (à l'écran) entre le coin bas de l'emprise et le bas de l'image
+const SPRITE_SCALE := 0.5 ## les images sont en double résolution
+
+
+## Images d'un bâtiment pour une orientation : [textures, hauteur du sommet] ou [].
+static func _sprites_for(id: StringName, rot: int) -> Array:
+	var key := "%s_%d" % [id, rot]
+	if _sprite_cache.has(key):
+		return _sprite_cache[key]
+	var frames: Array[Texture2D] = []
+	if ResourceLoader.exists(SPRITES_3D + key + ".png"):
+		frames.append(load(SPRITES_3D + key + ".png"))
+	else:
+		var i := 0
+		while ResourceLoader.exists(SPRITES_3D + "%s_%d.png" % [key, i]):
+			frames.append(load(SPRITES_3D + "%s_%d.png" % [key, i]))
+			i += 1
+	var res: Array = []
+	if not frames.is_empty():
+		# Hauteur du sommet au-dessus du bas de l'image : première ligne non vide
+		var img := frames[0].get_image()
+		var first := img.get_height()
+		for y in img.get_height():
+			for x in range(0, img.get_width(), 2):
+				if img.get_pixel(x, y).a > 0.6:
+					first = y
+					break
+			if first < img.get_height():
+				break
+		res = [frames, (img.get_height() - first) * SPRITE_SCALE - SPRITE_ANCHOR]
+	_sprite_cache[key] = res
+	return res
+
+
 ## Dessine le bâtiment. Renvoie la hauteur (px) du sommet, pour placer les étiquettes.
 static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Color, t: float, running: bool, level: int, rot := 0) -> float:
 	_ci = ci
@@ -39,6 +78,19 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 	_rot = posmod(rot, 4)
 	_w = d.size.x
 	_dp = d.size.y
+	if use_3d_sprites:
+		var spr := _sprites_for(d.id, _rot)
+		if not spr.is_empty():
+			var frames: Array = spr[0]
+			var idx := int(t * 7.0) % frames.size() if running else 0
+			var tex: Texture2D = frames[idx]
+			var bottom := top_vertex + Vector2(0, (d.size.x + d.size.y) * 16.0)
+			# Image réduite de moitié : filtrage linéaire (le projet est en « plus proche » par défaut)
+			if ci.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR:
+				ci.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+			var sz := tex.get_size() * SPRITE_SCALE
+			ci.draw_texture_rect(tex, Rect2(bottom - Vector2(sz.x * 0.5, sz.y - SPRITE_ANCHOR), sz), false, tint)
+			return float(spr[1]) - (d.size.x + d.size.y) * 8.0
 	_cast_shadow()
 	var top := 40.0
 	match d.art:
