@@ -46,6 +46,8 @@ var _security_cells: Array[Vector2i] = []
 var _entertainer_cells: Array[Vector2i] = []
 
 var ground: TileMapLayer
+## Habillage visuel (sol, bordures d'allées, fond, étalonnage)
+var map_style: MapStyle
 ## Conteneur trié en Y : bâtiments + visiteurs se masquent correctement.
 var objects: Node2D
 
@@ -130,6 +132,10 @@ func _ready() -> void:
 	objects.y_sort_enabled = true
 	add_child(objects)
 
+	map_style = MapStyle.new()
+	add_child(map_style)
+	map_style.setup(self)
+
 	_astar.region = Rect2i(Vector2i.ZERO, MAP_SIZE)
 	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	_astar.update()
@@ -211,6 +217,8 @@ func _build_tileset() -> TileSet:
 
 func _set_walkable(cell: Vector2i, tile: int) -> void:
 	ground.set_cell(cell, 0, Vector2i(tile, 0))
+	if map_style:
+		map_style.paths_changed()
 	_astar.set_point_solid(cell, false)
 
 
@@ -426,6 +434,7 @@ func bulldoze(cell: Vector2i) -> bool:
 		return true
 	if bridges.has(cell):
 		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
+		map_style.paths_changed()
 		_astar.set_point_solid(cell, true)
 		bridges.erase(cell)
 		terrain[cell] = T_WATER
@@ -434,6 +443,7 @@ func bulldoze(cell: Vector2i) -> bool:
 		return true
 	if is_walkable(cell) and cell != entrance_cell:
 		ground.set_cell(cell, 0, Vector2i(TILE_GRASS, 0))
+		map_style.paths_changed()
 		_astar.set_point_solid(cell, true)
 		clean(cell)
 		return true
@@ -589,6 +599,7 @@ func clear_paths() -> void:
 	for c in path_cells():
 		ground.set_cell(c, 0, Vector2i(TILE_GRASS, 0))
 		_astar.set_point_solid(c, true)
+	map_style.paths_changed()
 	_litter.clear()
 	_litter_layer.queue_redraw()
 

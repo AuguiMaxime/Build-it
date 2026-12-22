@@ -9,12 +9,14 @@ extends Node
 ##   --out=DOSSIER    dossier des captures (défaut : gallery_out/ dans le projet)
 ##   --zoom=2.0       zoom des gros plans
 ##   --stopped        attractions à l'arrêt (par défaut elles tournent)
+##   --scene          une petite scène de parc composée (pour juger le style d'ensemble)
 ## Sous Windows : tools/render_gallery.ps1 fait tout ça pour toi.
 
 var _out := ""
 var _only: PackedStringArray = []
 var _zoom := 2.0
 var _running := true
+var _scene := false
 
 
 func _ready() -> void:
@@ -45,7 +47,9 @@ func _ready() -> void:
 	world.highlighted_chunk = Vector2i(-1, -1) # force le redessin du terrain
 	var cam: TouchCamera = main.get_node("Camera")
 
-	if _only.is_empty():
+	if _scene:
+		await _park_scene(world, cam)
+	elif _only.is_empty():
 		await _full_gallery(world, cam)
 	else:
 		await _close_ups(world, cam)
@@ -65,6 +69,8 @@ func _parse_args() -> void:
 			_zoom = float(a.trim_prefix("--zoom="))
 		elif a == "--stopped":
 			_running = false
+		elif a == "--scene":
+			_scene = true
 
 
 func _place(world: IsoWorld, d: BuildingData, at: Vector2i, rot: int) -> void:
@@ -150,6 +156,61 @@ func _close_ups(world: IsoWorld, cam: TouchCamera) -> void:
 		var z := minf(_zoom, 1150.0 / ((x - 4) * 32.0 + 96.0))
 		cam.zoom = Vector2(z, z)
 		await _shot("%s" % d.id)
+
+
+## Petite scène de parc composée : allées, place, commerces, attractions, végétation.
+## Sert à juger le style d'ensemble (sol, lumière, cohérence) plutôt qu'un bâtiment seul.
+func _park_scene(world: IsoWorld, cam: TouchCamera) -> void:
+	world.set_process(false)
+	var cx := 27
+	var cy := 26
+	# Allée est-ouest, allée nord-sud et une place au croisement
+	for x in range(cx - 9, cx + 10):
+		world.place_path(Vector2i(x, cy))
+	for y in range(cy - 7, cy + 8):
+		world.place_path(Vector2i(cx, y))
+	for x in range(cx - 1, cx + 2):
+		for y in range(cy - 1, cy + 2):
+			world.place_path(Vector2i(x, y))
+	var items := [
+		# Nord de l'allée (façade vers le sud : orientation 0)
+		[&"restaurant", Vector2i(cx - 8, cy - 2), 0], [&"burger", Vector2i(cx - 5, cy - 1), 0],
+		[&"icecream", Vector2i(cx - 3, cy - 1), 0], [&"carousel", Vector2i(cx + 2, cy - 3), 0],
+		[&"toilets", Vector2i(cx + 5, cy - 1), 0], [&"balloons", Vector2i(cx + 6, cy - 1), 0],
+		[&"souvenirs", Vector2i(cx + 7, cy - 1), 0],
+		# Sud de l'allée (façade vers le nord : orientation 2)
+		[&"ferris_wheel", Vector2i(cx - 8, cy + 1), 2], [&"teacups", Vector2i(cx - 4, cy + 1), 2],
+		[&"fountain", Vector2i(cx - 2, cy + 2), 0], [&"bumper_cars", Vector2i(cx + 2, cy + 2), 2],
+		[&"lounge", Vector2i(cx + 6, cy + 1), 2],
+		# Le long de l'allée nord-sud
+		[&"hotdog", Vector2i(cx - 1, cy - 4), 1], [&"drinks", Vector2i(cx - 1, cy - 5), 1],
+		[&"crepes", Vector2i(cx + 1, cy - 5), 3], [&"coffee", Vector2i(cx + 1, cy - 6), 3],
+		[&"bench", Vector2i(cx - 1, cy - 3), 1], [&"bench", Vector2i(cx + 1, cy + 3), 3],
+	]
+	for it in items:
+		_place(world, Catalog.get_by_id(it[0]), it[1], it[2])
+	# Lampadaires et fleurs au bord des allées, arbres derrière les bâtiments
+	for x in [cx - 7, cx - 4, cx + 4, cx + 8]:
+		_place(world, Catalog.get_by_id(&"lamp"), Vector2i(x, cy + 1), 0)
+	for q in [Vector2i(cx - 1, cy - 2), Vector2i(cx + 1, cy - 2), Vector2i(cx - 1, cy + 3), Vector2i(cx + 1, cy - 3), Vector2i(cx - 2, cy - 1), Vector2i(cx + 2, cy + 1)]:
+		_place(world, Catalog.get_by_id(&"flowers"), q, 0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in 140:
+		var q := Vector2i(rng.randi_range(cx - 12, cx + 12), rng.randi_range(cy - 10, cy + 10))
+		if absi(q.y - cy) < 3 and absi(q.x - cx) < 10:
+			continue
+		_place(world, Catalog.get_by_id(&"tree" if rng.randf() < 0.85 else &"hedge"), q, 0)
+	cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -40)
+	cam.zoom = Vector2(_zoom, _zoom)
+	await _shot("scene_parc")
+	# Vue plus large : bord de la carte, socle et mer
+	cam.position = world.cell_center(Vector2i(IsoWorld.MAP_SIZE.x - 8, IsoWorld.MAP_SIZE.y - 8))
+	cam.zoom = Vector2(0.6, 0.6)
+	await _shot("scene_bord")
+	cam.position = world.cell_center(Vector2i(cx, cy)) + Vector2(0, -20)
+	cam.zoom = Vector2(0.75, 0.75)
+	await _shot("scene_large")
 
 
 func _shot(name: String) -> void:

@@ -39,6 +39,7 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 	_rot = posmod(rot, 4)
 	_w = d.size.x
 	_dp = d.size.y
+	_cast_shadow()
 	var top := 40.0
 	match d.art:
 		&"carousel": top = _carousel()
@@ -92,6 +93,29 @@ static func draw(ci: CanvasItem, d: BuildingData, top_vertex: Vector2, tint: Col
 		poly([base + Vector2(0, -24), base + Vector2(10, -21), base + Vector2(0, -17)], Color("feca57"))
 	return top
 
+
+## Pas d'ombre portée générique pour ces styles (plats, ou qui dessinent la leur)
+const NO_CAST_SHADOW := [&"tree", &"palm", &"hedge", &"flowers", &"pond", &"garden", &"enclosure", &"rocks", &"boats", &"train", &"flume", &"bench", &"bin"]
+
+
+## Ombre portée douce au sol, vers la droite (lumière venant de la gauche).
+## Dessinée avant le bâtiment : seule la partie qui dépasse de l'emprise se voit.
+static func _cast_shadow() -> void:
+	if _d.art in NO_CAST_SHADOW:
+		if _d.art == &"bench" or _d.art == &"bin":
+			ground_shadow(0.5, 0.5, 0.25, Vector2(5, 2), 0.18)
+		return
+	var W := _d.footprint(_rot)
+	var hs := clampf(_d.height * 0.6, 10.0, 34.0) + minf(W.x, W.y) * 4.0
+	var i := 0.12
+	for k in 3:
+		var s := Vector2(1.0, 0.22) * hs * (1.0 - k * 0.18)
+		var e := i - k * 0.05
+		var p00 := p(e, e)
+		var pw0 := p(W.x - e, e)
+		var pwh := p(W.x - e, W.y - e)
+		var p0h := p(e, W.y - e)
+		poly([p00, p00 + s, pw0 + s, pwh + s, pwh, p0h], Color(0.05, 0.08, 0.14, 0.13))
 
 # =====================================================================================
 # Repères
@@ -189,13 +213,21 @@ static func dot(at: Vector2, r: float, col: Color) -> void:
 
 ## Pavé en coordonnées MONDE : faces visibles (v=v1, u=u1, dessus), en dégradé
 static func wbox(u0: float, v0: float, u1: float, v1: float, h0: float, h1: float, col: Color, edge := true) -> void:
-	gpoly([p(u0, v1, h0), p(u1, v1, h0), p(u1, v1, h1), p(u0, v1, h1)], col.darkened(0.1), col.darkened(0.3))
-	gpoly([p(u1, v0, h0), p(u1, v1, h0), p(u1, v1, h1), p(u1, v0, h1)], col.darkened(0.32), col.darkened(0.5))
+	gpoly([p(u0, v1, h0), p(u1, v1, h0), p(u1, v1, h1), p(u0, v1, h1)], col.darkened(0.03), col.darkened(0.2))
+	gpoly([p(u1, v0, h0), p(u1, v1, h0), p(u1, v1, h1), p(u1, v0, h1)], col.darkened(0.3), col.darkened(0.42))
 	var top := [p(u0, v0, h1), p(u1, v0, h1), p(u1, v1, h1), p(u0, v1, h1)]
-	poly(top, col.lightened(0.08))
+	poly(top, col.lightened(0.12))
 	if edge:
-		outline(top, col.darkened(0.45), 1.0)
-		line(p(u1, v1, h0), p(u1, v1, h1), col.darkened(0.45), 1.0)
+		# Arêtes avant du dessus éclairées, arête verticale d'angle
+		line(p(u0, v1, h1), p(u1, v1, h1), col.lightened(0.32), 1.0)
+		line(p(u1, v1, h1), p(u1, v0, h1), col.lightened(0.12), 1.0)
+		line(p(u1, v1, h0), p(u1, v1, h1), col.darkened(0.5), 1.0)
+		# Contour de la silhouette pour les volumes assez grands (style dessin animé)
+		if (u1 - u0) + (v1 - v0) > 0.6 and h1 - h0 > 5.0:
+			var ol := col.darkened(0.62)
+			_ci.draw_polyline(PackedVector2Array([p(u0, v1, h0), p(u0, v1, h1), p(u0, v0, h1), p(u1, v0, h1), p(u1, v0, h0), p(u1, v1, h0), p(u0, v1, h0)]), c(ol), 1.3, true)
+		else:
+			outline(top, col.darkened(0.45), 1.0)
 
 
 ## Pavé en coordonnées LOCALES
@@ -349,11 +381,28 @@ static func cone(ca: float, cb: float, r: float, h0: float, h1: float, col: Colo
 static func sign_board(at: Vector2, size := 16) -> void:
 	var font := UiTheme.icon_font()
 	var w := font.get_string_size(_d.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var r := Rect2(at - Vector2(w * 0.5 + 4, size * 0.5 + 3), Vector2(w + 8, size + 6))
-	_ci.draw_rect(Rect2(r.position + Vector2(2, 2), r.size), c(Color(0, 0, 0, 0.25)))
-	_ci.draw_rect(r, c(Color("fffaf0")))
-	_ci.draw_rect(r, c(_d.color.darkened(0.45)), false, 1.5)
-	_ci.draw_string(font, Vector2(at.x - w * 0.5, at.y + size * 0.5 - 1), _d.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c(_d.color.darkened(0.3)))
+	# Pastille arrondie dans la couleur du bâtiment, icône blanche, contour sombre
+	var fill := _d.color
+	if fill.get_luminance() > 0.62:
+		fill = _d.accent if _d.accent.get_luminance() < 0.62 else Color("34495e")
+	fill = fill.darkened(0.08)
+	var r := Rect2(at - Vector2(w * 0.5 + 5, size * 0.5 + 4), Vector2(w + 10, size + 8))
+	var rad := minf(6.0, r.size.y * 0.5)
+	rrect(Rect2(r.position + Vector2(1.5, 2.5), r.size), rad, Color(0.05, 0.05, 0.1, 0.3))
+	rrect(r.grow(1.3), rad + 1.3, fill.darkened(0.55))
+	rrect(r, rad, fill)
+	rrect(Rect2(r.position + Vector2(2, 1.5), Vector2(r.size.x - 4, r.size.y * 0.38)), rad * 0.7, fill.lightened(0.18))
+	_ci.draw_string(font, Vector2(at.x - w * 0.5, at.y + size * 0.5 - 1), _d.icon, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c(Color("fffdf5")))
+
+
+## Rectangle aux coins arrondis
+static func rrect(r: Rect2, rad: float, col: Color) -> void:
+	rad = minf(rad, minf(r.size.x, r.size.y) * 0.5)
+	var cc := c(col)
+	_ci.draw_rect(Rect2(r.position + Vector2(rad, 0), Vector2(r.size.x - rad * 2, r.size.y)), cc)
+	_ci.draw_rect(Rect2(r.position + Vector2(0, rad), Vector2(r.size.x, r.size.y - rad * 2)), cc)
+	for q in [r.position + Vector2(rad, rad), r.position + Vector2(r.size.x - rad, rad), r.end - Vector2(rad, rad), Vector2(r.position.x + rad, r.end.y - rad)]:
+		_ci.draw_circle(q, rad, cc)
 
 
 static func person(at: Vector2, col: Color) -> void:
@@ -362,13 +411,13 @@ static func person(at: Vector2, col: Color) -> void:
 
 
 ## Dallage sous les attractions et commerces (donne une base cohérente)
-static func plaza(col := Color("d9d2c3")) -> void:
+static func plaza(col := Color("ddcfb4")) -> void:
 	var W := _d.footprint(_rot)
 	poly([p(0, 0), p(W.x, 0), p(W.x, W.y), p(0, W.y)], col)
 	for i in range(1, W.x * 2):
-		line(p(i * 0.5, 0, 0), p(i * 0.5, W.y, 0), col.darkened(0.1), 1.0)
+		line(p(i * 0.5, 0, 0), p(i * 0.5, W.y, 0), col.darkened(0.08), 1.0)
 	for j in range(1, W.y * 2):
-		line(p(0, j * 0.5, 0), p(W.x, j * 0.5, 0), col.darkened(0.1), 1.0)
+		line(p(0, j * 0.5, 0), p(W.x, j * 0.5, 0), col.darkened(0.08), 1.0)
 	outline([p(0, 0), p(W.x, 0), p(W.x, W.y), p(0, W.y)], col.darkened(0.25), 1.5)
 
 
@@ -2288,56 +2337,94 @@ static func _seed() -> int:
 	return absi(int(floorf(gp.x / 32.0)) * 7 + int(floorf(gp.y / 16.0)) * 13)
 
 
+## Feuillage « cartoon » : contour sombre, masse à l'ombre, masse éclairée, reflets.
+## blobs = [[décalage écran, rayon], ...] autour de at. Lumière venant d'en haut à gauche.
+static func canopy(at: Vector2, blobs: Array, g: Color) -> void:
+	var ol := g.darkened(0.62)
+	for bl in blobs:
+		dot(at + (bl[0] as Vector2), float(bl[1]) + 1.6, ol)
+	for bl in blobs:
+		dot(at + (bl[0] as Vector2), float(bl[1]), g.darkened(0.28))
+	for bl in blobs:
+		var r: float = bl[1]
+		dot(at + (bl[0] as Vector2) + Vector2(-r * 0.16, -r * 0.2), r * 0.8, g)
+	for bl in blobs:
+		var r: float = bl[1]
+		if (bl[0] as Vector2).y < -2.0 or (bl[0] as Vector2).x < -2.0:
+			dot(at + (bl[0] as Vector2) + Vector2(-r * 0.32, -r * 0.4), r * 0.42, g.lightened(0.22))
+
+
+## Ombre douce posée au sol (ellipse décalée vers la droite, loin de la lumière)
+static func ground_shadow(ca: float, cb: float, r: float, off := Vector2(6, 2), alpha := 0.2) -> void:
+	var q := lp(ca, cb, 0) + off
+	for k in 3:
+		_ci.draw_set_transform(q, 0.0, Vector2(1.0, 0.5))
+		_ci.draw_circle(Vector2.ZERO, RX * r * (1.0 - k * 0.2), c(Color(0.05, 0.1, 0.05, alpha * 0.45)))
+	_ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Tronc effilé, ombré à droite
+static func trunk(base: Vector2, h: float, w: float, col: Color) -> void:
+	poly([base + Vector2(-w, 0), base + Vector2(w, 0), base + Vector2(w * 0.55, -h), base + Vector2(-w * 0.55, -h)], col)
+	poly([base + Vector2(0, 0), base + Vector2(w, 0), base + Vector2(w * 0.55, -h), base + Vector2(0, -h)], col.darkened(0.3))
+
+
 static func _tree() -> float:
-	var ca := 0.5
-	var cb := 0.5
-	match _seed() % 3:
+	var s := _seed()
+	match s % 3:
 		1: return _tree_pine()
 		2: return _tree_birch()
-	disc(ca, cb, 0.35, 0, Color(0, 0, 0, 0.15))
-	box(ca - 0.06, cb - 0.06, ca + 0.06, cb + 0.06, 0, 16, _d.accent, false)
+	var k := 0.88 + float(s % 7) * 0.05
+	var base := lp(0.5, 0.5, 0)
+	ground_shadow(0.5, 0.5, 0.34 * k, Vector2(9, 3))
+	trunk(base, 16 * k, 3.2, Color("7a5234"))
 	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
-	var g := _d.color
-	var blobs := [[-6.0, 22.0, 9.0, 0.12], [6.0, 22.0, 9.0, 0.2], [0.0, 25.0, 11.0, 0.05], [-4.0, 32.0, 8.0, -0.05], [4.0, 33.0, 7.0, -0.1], [0.0, 39.0, 6.0, -0.15]]
-	var base := lp(ca, cb, 0)
-	for bl in blobs:
-		var at: Vector2 = base + Vector2(bl[0] + sway * bl[1] / 40.0, -bl[1])
-		dot(at, bl[2], g.darkened(bl[3]) if bl[3] > 0 else g.lightened(-bl[3]))
-	dot(base + Vector2(-3 + sway, -36), 3.0, g.lightened(0.35))
-	return 46.0
+	var g := _d.color.lerp(Color("6aa845"), 0.6)
+	if s % 5 == 0:
+		g = g.lerp(Color("b5b83a"), 0.35) # feuillage plus jaune, pour varier
+	var at := base + Vector2(sway, -30 * k)
+	canopy(at, [[Vector2(-9, 4) * k, 9.0 * k], [Vector2(9, 4) * k, 9.5 * k], [Vector2(0, 6) * k, 10.0 * k],
+		[Vector2(-6, -6) * k, 9.0 * k], [Vector2(6, -5) * k, 9.0 * k], [Vector2(0, -12) * k, 8.0 * k]], g)
+	return 50.0 * k
 
 
-## Sapin : trois étages de triangles
+## Sapin : étages de triangles avec contour, côté droit à l'ombre
 static func _tree_pine() -> float:
-	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var k := 0.9 + float(_seed() % 5) * 0.06
 	var base := lp(0.5, 0.5, 0)
-	_ci.draw_rect(Rect2(base + Vector2(-2, -8), Vector2(4, 8)), c(_d.accent))
-	var g := _d.color.darkened(0.25)
+	ground_shadow(0.5, 0.5, 0.26 * k, Vector2(8, 3))
+	trunk(base, 9, 2.5, Color("6b4630"))
+	var g := _d.color.lerp(Color("2f6b45"), 0.6)
 	var sway := sin(_t * 0.8 + _o.x * 0.01) * 0.8
-	for k in 3:
-		var y := -8.0 - k * 11.0
-		var w := 12.0 - k * 3.0
-		var tip := base + Vector2(sway * (k + 1) * 0.5, y - 16.0)
-		poly([base + Vector2(-w, y), base + Vector2(w, y), tip], g.lightened(k * 0.06))
-		poly([base + Vector2(0, y), base + Vector2(w, y), tip], g.darkened(0.18))
-	return 50.0
+	var ol := g.darkened(0.6)
+	for i in 4:
+		var y := (-7.0 - i * 10.0) * k
+		var w := (14.0 - i * 3.0) * k
+		var tip := base + Vector2(sway * (i + 1) * 0.4, y - 17.0 * k)
+		var l0 := base + Vector2(-w, y)
+		var r0 := base + Vector2(w, y)
+		var m0 := base + Vector2(0, y + 3.0 * k)
+		poly([l0 + Vector2(-1.5, 1), m0 + Vector2(0, 1.5), r0 + Vector2(1.5, 1), tip + Vector2(0, -1.8)], ol)
+		poly([l0, m0, tip], g.lightened(0.06))
+		poly([m0, r0, tip], g.darkened(0.22))
+		line(l0.lerp(tip, 0.3) + Vector2(2, 0), m0.lerp(tip, 0.3), g.lightened(0.2), 1.0)
+	return 58.0 * k
 
 
-## Bouleau : tronc blanc tacheté, couronne ovale claire
+## Bouleau : tronc blanc tacheté, couronne claire et haute
 static func _tree_birch() -> float:
-	disc(0.5, 0.5, 0.3, 0, Color(0, 0, 0, 0.15))
+	var k := 0.9 + float(_seed() % 4) * 0.06
 	var base := lp(0.5, 0.5, 0)
-	line(base, base + Vector2(0, -24), Color("ecf0f1"), 3.5)
-	for k in 3:
-		line(base + Vector2(-1.5, -6 - k * 6), base + Vector2(1, -6 - k * 6), Color("2d3436"), 1.0)
+	ground_shadow(0.5, 0.5, 0.26 * k, Vector2(8, 3))
+	trunk(base, 26 * k, 2.4, Color("f1ede4"))
+	for i in 4:
+		line(base + Vector2(-1.8, (-5 - i * 5.5) * k), base + Vector2(0.6, (-5 - i * 5.5) * k), Color("3b3b3b"), 1.0)
 	var sway := sin(_t * 0.8 + _o.x * 0.01) * 1.0
-	var g := _d.color.lightened(0.15)
-	var blobs := [[-4.0, 26.0, 7.0, 0.1], [4.0, 27.0, 7.0, 0.15], [0.0, 33.0, 8.0, 0.0], [-2.0, 41.0, 6.0, -0.1], [3.0, 44.0, 4.5, -0.15]]
-	for bl in blobs:
-		var at: Vector2 = base + Vector2(bl[0] + sway * bl[1] / 40.0, -bl[1])
-		var sh: float = bl[3]
-		dot(at, bl[2], g.darkened(sh) if sh > 0 else g.lightened(-sh))
-	return 50.0
+	var g := _d.color.lerp(Color("93c05a"), 0.7)
+	var at := base + Vector2(sway, -36 * k)
+	canopy(at, [[Vector2(-5, 5) * k, 7.0 * k], [Vector2(5, 5) * k, 7.0 * k], [Vector2(0, -2) * k, 8.0 * k],
+		[Vector2(-3, -10) * k, 6.0 * k], [Vector2(3, -12) * k, 5.0 * k]], g)
+	return 54.0 * k
 
 static func _palm() -> float:
 	var base := lp(0.5, 0.5, 0)
@@ -2364,14 +2451,16 @@ static func _palm() -> float:
 
 
 static func _hedge() -> float:
-	box(0.08, 0.08, 0.92, 0.92, 0, 13, _d.color, false)
-	for i in 4:
-		dot(lp(0.18 + 0.21 * i, 0.9, 13), 4.5, _d.color.lightened(0.08))
-		dot(lp(0.9, 0.18 + 0.21 * i, 13), 4.5, _d.color.darkened(0.05))
+	ground_shadow(0.5, 0.5, 0.4, Vector2(6, 2), 0.15)
+	var g := _d.color.lerp(Color("4f8f3a"), 0.6)
+	box(0.12, 0.12, 0.88, 0.88, 0, 6, g.darkened(0.3), false)
+	var blobs := []
 	for i in 3:
-		dot(lp(0.3 + 0.2 * i, 0.4 + 0.15 * i, 15), 3.5, _d.color.lightened(0.18))
-	return 20.0
-
+		for j in 3:
+			var q := lp(0.22 + i * 0.28, 0.22 + j * 0.28, 9) - lp(0.5, 0.5, 9)
+			blobs.append([q, 6.5])
+	canopy(lp(0.5, 0.5, 9), blobs, g)
+	return 22.0
 
 static func _flowers() -> float:
 	box(0.1, 0.1, 0.9, 0.9, 0, 4, Color("bdc3c7"), false)
