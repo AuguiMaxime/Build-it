@@ -13,6 +13,8 @@ const DARK := Color("2d3436")
 const SKY_GLASS := Color("a8e6ef")
 const BULB := Color("fff3a8")
 const VPX := 39.19 ## pixels d'écran par mètre de hauteur
+const Shops := preload("res://tools/models_3d_shops.gd")
+var _shops = Shops.new()
 
 
 func spec(d: BuildingData) -> Dictionary:
@@ -64,7 +66,7 @@ func spec(d: BuildingData) -> Dictionary:
 			return {"build": _drop_tower, "frames": 16, "fps": 16.0 / 3.0, "rots": [0, 0, 0, 0], "tall": H + 30}
 		&"slides":
 			return {"build": _slides, "tall": 80}
-	return {}
+	return _shops.spec(d)
 
 
 # =====================================================================================

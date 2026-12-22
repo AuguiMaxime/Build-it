@@ -98,7 +98,11 @@ static func _draw_3d(e: Dictionary, top_vertex: Vector2, tint: Color, t: float, 
 		_ci.draw_texture_rect(over, Rect2(origin, over.get_size() * sc), false, tint)
 	if e.has("sign"):
 		var s: Array = e.sign
-		sign_board(lp(s[0], s[1], s[2]), int(s[3]))
+		# Pastille sur la façade, ou sur le toit quand la façade est cachée
+		if s.size() >= 6 and not face_visible(Vector2i(0, 1)):
+			sign_board(lp(s[0], s[4], s[5]), int(s[3]))
+		else:
+			sign_board(lp(s[0], s[1], s[2]), int(s[3]))
 	return float(e.top)
 
 
