@@ -24,7 +24,7 @@ void fragment() {
 		float big = texture(noise_tex, q / 2600.0).r;
 		float mid = texture(noise_tex, q / 700.0 + vec2(0.37, 0.71)).r;
 		float fine = texture(noise_tex, q / 90.0).r;
-		vec3 deep = vec3(0.40, 0.65, 0.30);
+		vec3 deep = vec3(0.45, 0.69, 0.31);
 		vec3 lush = vec3(0.52, 0.77, 0.32);
 		vec3 sun = vec3(0.68, 0.82, 0.38);
 		vec3 g = mix(deep, lush, smoothstep(0.3, 0.6, big));
