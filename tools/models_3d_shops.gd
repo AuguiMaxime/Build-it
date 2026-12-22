@@ -10,6 +10,8 @@ const DARK := Color("2d3436")
 const STEEL_D := Color("7f8c8d")
 const WARM := Color("ffd97a")
 const VPX := 39.19
+const Decor := preload("res://tools/models_3d_decor.gd")
+var _decor = Decor.new()
 
 
 func spec(d: BuildingData) -> Dictionary:
@@ -59,7 +61,7 @@ func spec(d: BuildingData) -> Dictionary:
 					return {"build": _restrooms, "tall": 55, "sign": [0.12 + 0.35, b1 + 0.05, 30.0, 13, (0.12 + b1) * 0.5, 22.0 + 6.0 + 10.5]}
 				&"first_aid":
 					return {"build": _first_aid, "tall": 45}
-	return {}
+	return _decor.spec(d)
 
 
 # =====================================================================================
