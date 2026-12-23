@@ -7,6 +7,8 @@ extends RefCounted
 const WHITE := Color("fdfdfd")
 const DARK := Color("2d3436")
 const VPX := 39.19
+const Nature := preload("res://tools/models_3d_nature.gd")
+var _nature = Nature.new()
 
 
 func spec(d: BuildingData) -> Dictionary:
@@ -38,7 +40,7 @@ func spec(d: BuildingData) -> Dictionary:
 			return {"build": _th_mushroom, "tall": 45}
 		&"th_tower":
 			return {"build": _th_tower, "tall": 80}
-	return {}
+	return _nature.spec(d)
 
 
 func _fountain(k) -> void:

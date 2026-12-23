@@ -13,6 +13,7 @@ const BACKDROP_SHADER := preload("res://shaders/backdrop.gdshader")
 var world: IsoWorld
 var _skirt: Node2D
 var _curbs: Node2D
+var _details: Node2D
 var post_rect: ColorRect
 
 
@@ -36,6 +37,12 @@ func setup(w: IsoWorld) -> void:
 	_curbs.draw.connect(_draw_curbs)
 	world.add_child(_curbs)
 	world.move_child(_curbs, world.ground.get_index() + 1)
+
+	_details = Node2D.new()
+	_details.name = "GrassDetails"
+	_details.draw.connect(_draw_details)
+	world.add_child(_details)
+	world.move_child(_details, _curbs.get_index() + 1)
 
 	var back := CanvasLayer.new()
 	back.layer = -100
@@ -80,6 +87,8 @@ static func _make_noise() -> NoiseTexture2D:
 func paths_changed() -> void:
 	if _curbs:
 		_curbs.queue_redraw()
+	if _details:
+		_details.queue_redraw()
 
 
 func _is_paved(cell: Vector2i) -> bool:
@@ -117,6 +126,62 @@ func _draw_curbs() -> void:
 			_curbs.draw_line(a - inward * 1.5, b - inward * 1.5, shadow, 3.0)
 			_curbs.draw_line(a, b, dark, 1.5)
 			_curbs.draw_line(a + inward * 2.2, b + inward * 2.2, light, 2.6)
+
+
+## Petits détails semés dans l'herbe : touffes, fleurettes, cailloux, trèfles.
+## Placement stable (fonction de la case), jamais sur les allées, l'eau ou le relief.
+func _draw_details() -> void:
+	var M := IsoWorld.MAP_SIZE
+	var hw := IsoWorld.TILE_SIZE.x * 0.5
+	var hh := IsoWorld.TILE_SIZE.y * 0.5
+	var blooms := [Color("fdfdfd"), Color("fdcb6e"), Color("fd79a8"), Color("a29bfe"), Color("fdfdfd")]
+	for x in M.x:
+		for y in M.y:
+			var c := Vector2i(x, y)
+			if world.heights.has(c) or world.terrain.has(c) or _is_paved(c):
+				continue
+			var hsh := absi(hash(c * 7919 + Vector2i(13, 71)))
+			var ctr := world.cell_center(c)
+			for i in 3:
+				var r := (hsh >> (i * 9)) & 511
+				if r % 100 >= 34:
+					continue
+				var u := float((r * 37) % 100) / 100.0 - 0.5
+				var v := float((r * 61 + i * 17) % 100) / 100.0 - 0.5
+				var q := ctr + Vector2((u - v) * hw * 0.8, (u + v) * hh * 0.8)
+				match (r / 7) % 9:
+					0, 1, 2, 3:
+						_tuft(q, r)
+					4, 5:
+						var col: Color = blooms[(r / 3) % blooms.size()]
+						for k in 3:
+							var o := Vector2((k - 1) * 2.6, (k % 2) * 1.4)
+							_details.draw_rect(Rect2(q + o + Vector2(-0.4, -3), Vector2(0.8, 3)), Color("3f7d2e"))
+							_details.draw_circle(q + o + Vector2(0, -3.6), 1.4, col)
+							_details.draw_circle(q + o + Vector2(0, -3.6), 0.6, Color("f6c90e"))
+					6:
+						_details.draw_set_transform(q + Vector2(0.8, 0.8), 0.0, Vector2(1.0, 0.55))
+						_details.draw_circle(Vector2.ZERO, 2.6, Color(0.05, 0.1, 0.03, 0.25))
+						_details.draw_set_transform(q, 0.0, Vector2(1.0, 0.6))
+						_details.draw_circle(Vector2.ZERO, 2.2, Color("9aa29a"))
+						_details.draw_circle(Vector2(-0.7, -0.9), 1.0, Color("c9cfc6"))
+						_details.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+					_:
+						for k in 4:
+							var o := Vector2(cos(k * 1.7) * 3.0, sin(k * 1.7) * 1.6)
+							_details.draw_circle(q + o, 1.6, Color("4c9a35") if k % 2 == 0 else Color("5aab3e"))
+
+
+## Touffe d'herbe : quelques brins, foncés à la base, clairs au bout
+func _tuft(q: Vector2, r: int) -> void:
+	var n := 3 + r % 3
+	for k in n:
+		var dx := (k - (n - 1) * 0.5) * 1.3
+		var tip := q + Vector2(dx * 1.6 + ((r >> k) % 3 - 1) * 0.6, -4.0 - (k % 2) * 1.5)
+		var b0 := q + Vector2(dx, 0)
+		_details.draw_colored_polygon(PackedVector2Array([b0 + Vector2(-0.7, 0), b0 + Vector2(0.7, 0), tip]), Color("3d7a2a"))
+		var m := b0.lerp(tip, 0.45)
+		_details.draw_colored_polygon(PackedVector2Array([m + Vector2(-0.4, 0), m + Vector2(0.4, 0), tip]), Color("7cc24f"))
 
 
 ## Socle de terre sous les deux bords avant de la carte (effet maquette / île)

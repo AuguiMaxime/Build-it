@@ -188,7 +188,7 @@ func _render_building(d: BuildingData, spec: Dictionary) -> void:
 		"off": offsets, "top": top,
 	}
 	entry["over"] = over.is_valid()
-	for key in ["vehicle", "sign", "over_depth"]:
+	for key in ["vehicle", "sign", "over_depth", "variants"]:
 		if spec.has(key):
 			entry[key] = spec[key]
 	_manifest[String(d.id)] = entry

@@ -62,7 +62,10 @@ static func _draw_3d(e: Dictionary, top_vertex: Vector2, tint: Color, t: float, 
 	var r: int = int(e.rots[_rot])
 	var frames: int = int(e.frames)
 	var name := "%s_%d_" % [_d.id, r]
-	if frames > 1 and running:
+	if bool(e.get("variants", false)):
+		# Images = variantes (arbres, massifs) : une par emplacement, stable
+		name += str(_seed() % frames)
+	elif frames > 1 and running:
 		name += str(int(t * float(e.fps)) % frames)
 	elif bool(e.get("idle", false)):
 		name += "idle"
@@ -100,9 +103,9 @@ static func _draw_3d(e: Dictionary, top_vertex: Vector2, tint: Color, t: float, 
 		var s: Array = e.sign
 		# Pastille sur la façade, ou sur le toit quand la façade est cachée
 		if s.size() >= 6 and not face_visible(Vector2i(0, 1)):
-			sign_board(lp(s[0], s[4], s[5]), int(s[3]))
+			sign_board(lp(s[0], s[4], s[5]), int(float(s[3]) * 0.85))
 		else:
-			sign_board(lp(s[0], s[1], s[2]), int(s[3]))
+			sign_board(lp(s[0], s[1], s[2]), int(float(s[3]) * 0.85))
 	return float(e.top)
 
 
