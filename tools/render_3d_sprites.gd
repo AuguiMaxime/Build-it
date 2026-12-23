@@ -90,14 +90,14 @@ func _setup_stage() -> void:
 	var e := Environment.new()
 	e.background_mode = Environment.BG_CLEAR_COLOR
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.62, 0.68, 0.82)
+	e.ambient_light_color = Color(0.6, 0.66, 0.84)
 	e.ambient_light_energy = 0.75
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.environment = e
 	_vp.add_child(env)
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.96, 0.88)
-	sun.light_energy = 0.7
+	sun.light_color = Color(1.0, 0.91, 0.78)
+	sun.light_energy = 0.74
 	_vp.add_child(sun)
 	# Le soleil vient de la gauche de l'écran, un peu de face : ombres vers la droite
 	sun.look_at_from_position(Vector3.ZERO, LIGHT_DIR, Vector3.UP)
@@ -217,6 +217,8 @@ func _shoot(d: BuildingData, r: int, w: int, h: int, out_scale: int, build: Call
 		if over.is_valid():
 			over.call(parent)
 	var flat := _flat_copy(pivot, both)
+	var contact := _flat_copy(pivot, both, true)
+	contact.visible = false
 	var anchor := Vector3(fp.x, 0, fp.y)
 	_vp.size = Vector2i(w, h) * SS * out_scale
 	_cam.size = float(h) / PPU
@@ -226,6 +228,12 @@ func _shoot(d: BuildingData, r: int, w: int, h: int, out_scale: int, build: Call
 	pivot.visible = false
 	await _frames(2)
 	var sh := _vp.get_texture().get_image()
+	# Ombre de contact : silhouette projetée droit vers le bas, très floue
+	flat.visible = false
+	contact.visible = true
+	await _frames(2)
+	var ct := _vp.get_texture().get_image()
+	contact.visible = false
 	pivot.visible = true
 	over_n.visible = false
 	flat.visible = false
@@ -241,7 +249,7 @@ func _shoot(d: BuildingData, r: int, w: int, h: int, out_scale: int, build: Call
 	var ow := w * out_scale
 	var oh := h * out_scale
 	var mask := model.duplicate() as Image
-	var img := _compose(sh, model, ow, oh, out_scale)
+	var img := _compose(sh, model, ow, oh, out_scale, ct)
 	# Sommet : première ligne opaque du modèle
 	mask.convert(Image.FORMAT_RGBA8)
 	mask.resize(ow, oh, Image.INTERPOLATE_BILINEAR)
@@ -258,10 +266,11 @@ func _shoot(d: BuildingData, r: int, w: int, h: int, out_scale: int, build: Call
 
 
 ## Copie écrasée au sol dans le sens de la lumière : l'ombre portée
-func _flat_copy(pivot: Node3D, build: Callable) -> Node3D:
+func _flat_copy(pivot: Node3D, build: Callable, down := false) -> Node3D:
 	var flat := Node3D.new()
 	_root3d.add_child(flat)
-	flat.transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(-LIGHT_DIR.x / LIGHT_DIR.y, 0.0005, -LIGHT_DIR.z / LIGHT_DIR.y), Vector3(0, 0, 1)), Vector3.ZERO)
+	var ycol := Vector3(0, 0.0005, 0) if down else Vector3(-LIGHT_DIR.x / LIGHT_DIR.y, 0.0005, -LIGHT_DIR.z / LIGHT_DIR.y)
+	flat.transform = Transform3D(Basis(Vector3(1, 0, 0), ycol, Vector3(0, 0, 1)), Vector3.ZERO)
 	var p2 := Node3D.new()
 	flat.add_child(p2)
 	p2.transform = pivot.transform
@@ -323,7 +332,13 @@ func _frames(n: int) -> void:
 ## et ajoute un contour sombre autour de sa silhouette (pas autour de l'ombre).
 ## shadow_pass : l'ombre seule (copie du bâtiment écrasée au sol, en noir) ;
 ## model : le bâtiment seul sur fond transparent.
-func _compose(shadow_pass: Image, model: Image, w: int, h: int, out_scale: int) -> Image:
+func _compose(shadow_pass: Image, model: Image, w: int, h: int, out_scale: int, contact: Image = null) -> Image:
+	var cd := PackedByteArray()
+	if contact:
+		contact.convert(Image.FORMAT_RGBA8)
+		contact.resize(maxi(1, w / (5 * out_scale)), maxi(1, h / (5 * out_scale)), Image.INTERPOLATE_BILINEAR)
+		contact.resize(w, h, Image.INTERPOLATE_BILINEAR)
+		cd = contact.get_data()
 	shadow_pass.convert(Image.FORMAT_RGBA8)
 	model.convert(Image.FORMAT_RGBA8)
 	# Réduire puis agrandir : ombre aux bords doux
@@ -344,6 +359,8 @@ func _compose(shadow_pass: Image, model: Image, w: int, h: int, out_scale: int) 
 			var i := (y * w + x) * 4
 			var ma := md[i + 3] / 255.0
 			var s := sd[i + 3] / 255.0 * 0.34
+			if not cd.is_empty():
+				s = minf(0.5, s + cd[i + 3] / 255.0 * 0.22)
 			if ma <= 0.0 and s <= 0.003:
 				# Rien ici, sauf peut-être le contour
 				var near0 := 0.0

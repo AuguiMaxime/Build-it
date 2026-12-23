@@ -243,6 +243,10 @@ func _stall(k) -> void:
 		k.box(i * sw, 0, (i + 1) * sw, slope, -0.7, 0.7, col, g)
 		var tab: MeshInstance3D = k.cyl(i * sw + sw * 0.5, slope, sw * 0.48, -3.5, -0.4, col.darkened(0.1), 8, g)
 		tab.scale.z = 0.12
+	# Vendeur derrière le comptoir et guirlande d'ampoules sous l'auvent
+	k.person(w * 0.5 - 0.12, b1 - 0.18, 11, d.accent if d.accent.get_luminance() < 0.85 else d.color.darkened(0.2))
+	k.box(w * 0.5 - 0.17, b1 - 0.24, w * 0.5 - 0.07, b1 - 0.12, 19.5, 21, WHITE)
+	k.bulbs(Vector3(a0, 28.5, b1 + 0.32), Vector3(a1, 28.5, b1 + 0.32), int(w * 5), 2.0)
 	# Enseigne sur mât (la pastille est dessinée par le jeu)
 	k.cyl(w * 0.5, b0 + 0.2, 0.02, 37, 45, STEEL_D, 6)
 	_stall_extra(k, a0, b0, a1, b1)
@@ -631,6 +635,11 @@ func _lounge(k) -> void:
 	k.box(a0, b1, a1, b1 + 0.03, wh - 3, wh - 1.5, neon.lightened(0.4))
 	planter(k, a0 + 0.1, b1 + 0.15, Color("00b894"))
 	planter(k, a1 - 0.1, b1 + 0.15, Color("00b894"))
+	# Tabourets de bar et guirlande en façade
+	for s in [-0.55, -0.35, 0.35, 0.55]:
+		k.cyl(dm + s, b1 + 0.14, 0.012, 0, 7, DARK, 5)
+		k.cyl(dm + s, b1 + 0.14, 0.05, 7, 8.5, neon, 8)
+	k.bulbs(Vector3(a0, wh + 1, b1 + 0.05), Vector3(a1, wh + 1, b1 + 0.05), 9, 3.0)
 	for side in [a1, a0 - 0.02]:
 		k.box(side, b0 + 0.25, side + 0.02, b1 - 0.25, 8, 17, night.darkened(0.2))
 		k.box(side - 0.005, b0, side + 0.025, b1, wh - 3, wh - 1.5, neon.lightened(0.4))
@@ -642,8 +651,9 @@ func _lounge(k) -> void:
 	var bb := b1 - 0.15
 	for s in [-0.15, 0.15]:
 		k.cyl(x + s, bb, 0.018, wh + 1, wh + 9, DARK, 6)
-	k.box(x - 0.3, bb - 0.03, x + 0.3, bb + 0.03, wh + 9, wh + 43, Color("1e272e"))
-	k.box(x - 0.32, bb - 0.025, x + 0.32, bb + 0.025, wh + 8, wh + 44, neon.darkened(0.3))
+	k.box(x - 0.3, bb - 0.03, x + 0.3, bb + 0.03, wh + 9, wh + 43, Color("2d1b69"))
+	k.box(x - 0.32, bb - 0.025, x + 0.32, bb + 0.025, wh + 8, wh + 44, neon.lightened(0.2))
+	k.bulbs(Vector3(x - 0.3, wh + 45, bb + 0.04), Vector3(x + 0.3, wh + 45, bb + 0.04), 5, 0.0)
 	var f := bb + 0.04
 	var hl := neon.lightened(0.45)
 	k.tube([Vector3(x - 0.2, wh + 37, f), Vector3(x + 0.2, wh + 37, f), Vector3(x, wh + 26, f), Vector3(x - 0.2, wh + 37, f)], 0.014, hl, 5)
